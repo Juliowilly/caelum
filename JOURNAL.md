@@ -1572,3 +1572,11 @@ which is why daytime CPU looked normal.
 - Channels: GitHub Release (.deb, .snap, .flatpak, SHA256SUMS), PPA (noble, resolute), Snap Store
   **beta**. Stable waits for the user's test of the beta.
 - The "Working dir" line at the top of this journal now points to `~/Nextcloud/Projects/Caelum`.
+- `snapcraft` is no longer installed on the dev machine, so the Store upload moved to CI too: new
+  workflow `.github/workflows/snap-store-beta.yml` ("Snap Store beta", run by hand with `-f tag=vX.Y.Z`).
+  It downloads the .snap from that GitHub Release, checks it against the Release's SHA256SUMS, and
+  uploads it to **beta** only (the Store gets the same file as the Release). It needs the secret
+  `SNAPCRAFT_STORE_CREDENTIALS`, exported once with a login limited to the caelum snap and the beta
+  channel. Stable is still promoted by hand after testing.
+- `linux-packages.yml` comment fixed: `gh run download … -D .` fails ("would result in path
+  traversal"); download to an empty folder and copy the .snap.
