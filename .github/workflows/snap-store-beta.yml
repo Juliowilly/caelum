@@ -1,0 +1,43 @@
+# Send a released snap to the Snap Store's beta channel.
+# It uploads the exact .snap attached to the GitHub Release vX.Y.Z (checked against its SHA256SUMS),
+# so the Store gets the same file as the Release. Run it by hand:
+#   gh workflow run "Snap Store beta" -f tag=vX.Y.Z
+# Stable is never done here: promote by hand after testing the beta.
+#
+# Needs the repository secret SNAPCRAFT_STORE_CREDENTIALS, from a login limited to this snap and channel:
+#   snapcraft export-login --snaps=caelum --channels=beta \
+#     --acls=package_access,package_push,package_update,package_release --expires=YYYY-MM-DD creds.txt
+#   gh secret set SNAPCRAFT_STORE_CREDENTIALS < creds.txt && shred -u creds.txt
+name: Snap Store beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (vX.Y.Z)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  beta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the released snap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag: $TAG"; exit 1; }
+          V="${TAG#v}"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "caelum_${V}_amd64.snap" -p SHA256SUMS
+          grep " caelum_${V}_amd64.snap\$" SHA256SUMS | sha256sum -c -
+          echo "SNAP=caelum_${V}_amd64.snap" >> "$GITHUB_ENV"
+
+      - uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ env.SNAP }}
+          release: beta

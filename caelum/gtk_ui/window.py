@@ -36,7 +36,7 @@ from ..core.weather import (
 from ..core import observed, snapstore
 from ..core.net import coord, get_json
 from .clouds import (
-    _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck, draw_mid_sheet,
+    MilkyWayLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck, draw_mid_sheet,
 )
 from . import sandbox
 from .landscape import Landscape
@@ -98,6 +98,7 @@ class SkyTracker(Gtk.Window):
         self._today_str          = datetime.date.today().isoformat()
         self._astro_cache        = None   # (sun_el, sun_az, m_el, m_az, phase, age, m_bright)
         self._astro_cache_t      = 0.0    # time.monotonic() of last astro recalc
+        self._milky_way          = MilkyWayLayer()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
         self._cmp_r   = 46
@@ -1181,8 +1182,6 @@ class SkyTracker(Gtk.Window):
                     utc=None, m_bright=0.0):
         if utc is None:
             utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-        rng = random.Random(42)
-
         # ── Background faint star field — static texture of dim (mag 5-7) stars ──
         rng_bg = random.Random(0xC7D9)
         bg_limit = intensity * (1.0 - m_bright * 0.88)
@@ -1208,23 +1207,10 @@ class SkyTracker(Gtk.Window):
             cr.set_source(ag_grd)
             cr.fill()
 
-        # ── Milky Way — fades under moonlight (bright moon washes it out)
+        # ── Milky Way — fades under moonlight (bright moon washes it out); drawn once, then reused
         if intensity > 0.5 and m_bright < 0.7:
             mw_alpha = (intensity - 0.5) * 2 * 0.07 * (1.0 - m_bright / 0.7)
-            pdx, pdy = 1.2 * W, -0.45 * H
-            plen = math.sqrt(pdx * pdx + pdy * pdy)
-            nx, ny = -pdy / plen, pdx / plen
-            for i in range(180):
-                t      = i / 179.0
-                cx     = W * (-0.1 + t * 1.2)
-                cy     = H * (0.55 - t * 0.45)
-                spread = rng.gauss(0, H * 0.09)
-                bx     = cx + nx * spread + rng.uniform(-W * 0.01, W * 0.01)
-                by     = cy + ny * spread + rng.uniform(-H * 0.01, H * 0.01)
-                bw     = W * rng.uniform(0.05, 0.14)
-                bh     = H * rng.uniform(0.05, 0.13)
-                a      = mw_alpha * rng.uniform(0.3, 1.0)
-                _soft_puff(cr, bx, by, bw, bh, 0.60, 0.65, 0.80, a)
+            self._milky_way.paint(cr, W, H, mw_alpha)
 
         # ── Real star catalog — positions computed from RA/Dec for current time
         # Moon washes out dim stars: full moon → limiting mag ~3.0; no moon → ~6.5
