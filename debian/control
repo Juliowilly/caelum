@@ -7,7 +7,12 @@ Build-Depends: debhelper-compat (= 13),
                dh-sequence-python3,
                pybuild-plugin-pyproject,
                python3-all,
-               python3-setuptools
+               python3-setuptools,
+               gir1.2-gdkpixbuf-2.0 <!nocheck>,
+               gir1.2-gtk-3.0 <!nocheck>,
+               python3-cairo <!nocheck>,
+               python3-gi <!nocheck>,
+               python3-gi-cairo <!nocheck>
 Standards-Version: 4.7.0
 Homepage: https://github.com/Juliowilly/caelum
 Vcs-Browser: https://github.com/Juliowilly/caelum

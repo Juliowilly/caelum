@@ -1580,3 +1580,18 @@ which is why daytime CPU looked normal.
   channel. Stable is still promoted by hand after testing.
 - `linux-packages.yml` comment fixed: `gh run download … -D .` fails ("would result in path
   traversal"); download to an empty folder and copy the .snap.
+
+### PPA builds fixed (1.5.6-2)
+- Found by the cleanup session and checked in the Launchpad logs: **every PPA build since 1.5.3
+  failed** (noble and resolute). `dh_auto_test` runs the tests, and `test_landscapes`,
+  `test_photo_landscape` and `test_snapstore` import `gi` / `cairo`, which were not in Build-Depends
+  (only the runtime Depends). PPA users stayed on 1.5.2; `test_milky_way` would have failed too.
+- `debian/control`: Build-Depends adds `python3-gi`, `python3-gi-cairo`, `python3-cairo`,
+  `gir1.2-gtk-3.0`, `gir1.2-gdkpixbuf-2.0`, all `<!nocheck>`. The tests need no display (all 96 pass
+  with DISPLAY/WAYLAND_DISPLAY unset), so no xvfb. No sbuild/pbuilder on this PC: Launchpad's build
+  is the clean-room check.
+- Packaging-only revision `1.5.6-2` (the queued `1.5.6-1` builds will fail like the others).
+- `packaging/ppa-upload.sh`: upstream files now come from the tag `vX.Y.Z` (debian/ from HEAD). Before,
+  the orig came from HEAD, so a `-2` made after later commits (here JOURNAL and workflows) would
+  have produced a different `caelum_1.5.6.orig.tar.gz`, which Launchpad rejects. The tag-built
+  orig is byte-identical to the one uploaded with `1.5.6-1`.

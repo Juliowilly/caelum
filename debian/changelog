@@ -1,3 +1,11 @@
+caelum (1.5.6-2) unstable; urgency=medium
+
+  * Build-Depends: add python3-gi, python3-gi-cairo, python3-cairo,
+    gir1.2-gtk-3.0 and gir1.2-gdkpixbuf-2.0 (<!nocheck>). The tests import
+    gi and cairo, and the PPA builds failed without them since 1.5.3.
+
+ -- Juliowilly <jw.adamagaba@gmail.com>  Tue, 08 Dec 2026 20:52:34 +0000
+
 caelum (1.5.6-1) unstable; urgency=medium
 
   * New upstream release 1.5.6.

@@ -33,8 +33,13 @@ WORK="$ROOT/build/ppa"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 
-# One upstream tarball for every series: Launchpad rejects a second, different orig for the same version
-git archive --format=tar --prefix="caelum-$UPSTREAM/" HEAD -- . ':!debian' | gzip -n > "$WORK/caelum_$UPSTREAM.orig.tar.gz"
+# One upstream tarball for every series: Launchpad rejects a second, different orig for the same version.
+# Upstream comes from the release tag vX.Y.Z when it exists, so a packaging-only revision (X.Y.Z-2)
+# reuses the exact orig of X.Y.Z-1 even if HEAD moved on; debian/ always comes from HEAD.
+UPSTREAM_REF=HEAD
+git rev-parse -q --verify "refs/tags/v$UPSTREAM" >/dev/null && UPSTREAM_REF="v$UPSTREAM"
+echo "Upstream source: $UPSTREAM_REF; debian/: HEAD"
+git archive --format=tar --prefix="caelum-$UPSTREAM/" "$UPSTREAM_REF" -- . ':!debian' | gzip -n > "$WORK/caelum_$UPSTREAM.orig.tar.gz"
 
 first=1
 for entry in "${SERIES[@]}"; do
@@ -42,7 +47,8 @@ for entry in "${SERIES[@]}"; do
     version="$DEB_VERSION~ubuntu$release.$REV"
     src="$WORK/$series/caelum-$UPSTREAM"
     mkdir -p "$src"
-    git archive --format=tar HEAD | tar -x -C "$src"
+    git archive --format=tar "$UPSTREAM_REF" -- . ':!debian' | tar -x -C "$src"
+    git archive --format=tar HEAD -- debian | tar -x -C "$src"
     cp "$WORK/caelum_$UPSTREAM.orig.tar.gz" "$WORK/$series/"
     {
         echo "caelum ($version) $series; urgency=medium"
