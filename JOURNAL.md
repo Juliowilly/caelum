@@ -1,7 +1,7 @@
 # Background Sky — Work Journal
 
 Project: Native Ubuntu Desktop Sun & Moon Tracker Widget
-Working dir: `/home/juliowilly/Nextcloud/Lenovo-Ideacentre-QIO-510S-23ISU_Ubuntu_24.04LTS/Background_sky/`
+Working dir: `~/Nextcloud/Projects/Caelum`
 Stack: Python 3 · PyGObject (GTK 3) · Cairo
 
 ---
@@ -1563,3 +1563,12 @@ which is why daytime CPU looked normal.
   its 180 puffs). `tests/test_milky_way.py` checks this, the reuse, the two sizes, and that a zero
   strength draws nothing.
 - This also helps the Windows branch, whose desktop canvas spaces frames by 3× the render time.
+
+### Release 1.5.6
+- Version 1.5.6 in `caelum/__init__.py`, `debian/changelog` and the metainfo (release notes; screenshot
+  URLs pinned to `v1.5.6`). The screenshots were not re-rendered: the Milky Way looks the same.
+- The snap and the flatpak bundle come from the GitHub Actions workflow "Linux packages" (run on the
+  `v1.5.6` tag), no longer from local `make snap` / `make flatpak-bundle`; the .deb is still `make deb`.
+- Channels: GitHub Release (.deb, .snap, .flatpak, SHA256SUMS), PPA (noble, resolute), Snap Store
+  **beta**. Stable waits for the user's test of the beta.
+- The "Working dir" line at the top of this journal now points to `~/Nextcloud/Projects/Caelum`.

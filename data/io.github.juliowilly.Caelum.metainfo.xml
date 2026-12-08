@@ -40,27 +40,36 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.5/data/screenshots/sunset.png</image>
+      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.6/data/screenshots/sunset.png</image>
       <caption>Sunset over a tree-lined plain with sunlit clouds, the moon and planets, and the weekly forecast</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.5/data/screenshots/night.png</image>
+      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.6/data/screenshots/night.png</image>
       <caption>A clear night with constellations, planets and the Milky Way</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.5/data/screenshots/rain.png</image>
+      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.6/data/screenshots/rain.png</image>
       <caption>Rain over the mountains: the distance fades into the downpour</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.5/data/screenshots/day.png</image>
+      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.6/data/screenshots/day.png</image>
       <caption>A partly cloudy morning sky over the desktop</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.5/data/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/Juliowilly/caelum/v1.5.6/data/screenshots/settings.png</image>
       <caption>Settings: the Sky tab, with the opaque sky and the choice of landscape</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.5.6" date="2026-12-08">
+      <description>
+        <p>Much lower CPU use at night.</p>
+        <ul>
+          <li>The Milky Way is drawn once and reused instead of being redrawn on every frame</li>
+          <li>On a dark night, the sky now uses a small fraction of a processor core instead of a full one</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.5" date="2026-10-25">
       <description>
         <p>Know when an update is waiting.</p>
