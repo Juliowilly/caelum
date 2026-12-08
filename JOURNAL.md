@@ -1533,3 +1533,33 @@ On Windows, the Linux-only parts must be replaced or turned off:
 
 The packaging route (e.g. GTK3/PyGObject via MSYS2 plus an installer) is to be chosen with the
 user first.
+
+---
+
+## Session 15 — Night-time CPU: the Milky Way is drawn once (2026-12-08)
+
+(Session 14, the Windows package, is on the `windows` branch.)
+
+**Problem (found during a system check of the user's ThinkPad T460s):** the Caelum snap (1.5.5)
+used **a full CPU core without pause** in the evening. The sky repaints every 100 ms, and one
+1920×1080 frame took **309 ms**, so the main thread never rested (and only ~3 frames/s showed).
+
+**Cause (cProfile):** 93 % of a night frame (288 ms) was the Milky Way: 180 large radial-gradient
+puffs redrawn every frame, although the band never moves (fixed seed 42) and only its strength
+changes, slowly, with twilight and moonlight. It is only drawn on dark nights with a faint moon,
+which is why daytime CPU looked normal.
+
+### Fix
+- `gtk_ui/clouds.py`: `draw_milky_way(cr, W, H, alpha)` (the band, moved out of `_draw_stars`) and
+  `MilkyWayLayer`, which renders it once into an ARGB32 layer per screen size and strength level
+  (`MILKY_WAY_STEPS` = 100 levels of the 0–0.07 alpha), then pastes it. Two sizes are kept, so the
+  wallpaper export doesn't evict the screen's layer.
+- `gtk_ui/window.py`: `_draw_stars` paints `self._milky_way`; the shared `rng` it used is gone
+  (nothing else read it).
+- Result at 1920×1080: Milky Way 288 ms → 1.8 ms; a night frame 309 ms → **9 ms** (~9 % of a core
+  at 10 frames/s instead of 100 %).
+- Fidelity: compared with an exact float render, the cached layer is as close as the old direct
+  drawing (max 7/255 for both, mean 0.29 vs 0.31: the old drawing rounded to 8 bits after each of
+  its 180 puffs). `tests/test_milky_way.py` checks this, the reuse, the two sizes, and that a zero
+  strength draws nothing.
+- This also helps the Windows branch, whose desktop canvas spaces frames by 3× the render time.
