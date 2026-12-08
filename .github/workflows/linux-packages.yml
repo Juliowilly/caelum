@@ -1,0 +1,67 @@
+# Linux release packages built in CI instead of locally (replaces `make snap` and `make flatpak-bundle`,
+# so snapcraft, LXD and the Flatpak SDKs no longer need to live on the dev machine).
+# File names match what `make checksums` expects: caelum_<V>_amd64.snap and caelum-<V>.flatpak.
+# Fetch them with: gh run download --repo Juliowilly/caelum -n caelum-snap -n caelum-flatpak -D dist
+name: Linux packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    tags: ['v*']
+    paths:
+      - 'caelum/**'
+      - 'data/**'
+      - 'snap/**'
+      - 'flatpak/**'
+      - 'pyproject.toml'
+      - '.github/workflows/linux-packages.yml'
+  pull_request:
+    paths:
+      - 'snap/**'
+      - 'flatpak/**'
+      - '.github/workflows/linux-packages.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same build as `snapcraft pack`, inside LXD on the runner (amd64 only, like the local builds)
+      - uses: snapcore/action-build@v1
+        id: build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caelum-snap
+          path: ${{ steps.build.outputs.snap }}
+
+  flatpak:
+    runs-on: ubuntu-latest
+    # Must match runtime-version in flatpak/io.github.juliowilly.Caelum.yml
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: echo "version=$(sed -n "s/^__version__ = '\(.*\)'/\1/p" caelum/__init__.py)" >> "$GITHUB_OUTPUT"
+
+      # Same build as `make flatpak-bundle`: a single-file bundle that pulls the GNOME runtime from Flathub
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: flatpak/io.github.juliowilly.Caelum.yml
+          bundle: caelum-${{ steps.version.outputs.version }}.flatpak
+          upload-artifact: false
+          cache-key: flatpak-builder-${{ github.sha }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caelum-flatpak
+          path: caelum-${{ steps.version.outputs.version }}.flatpak
