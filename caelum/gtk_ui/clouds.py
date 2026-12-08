@@ -47,6 +47,61 @@ def _visible(pool, drift, W, margin):
         if -margin < x < W + margin:
             yield x, random.Random(seed)
 
+# ─── Milky Way ───────────────────────────────────────────────────────────────
+# 180 large soft puffs along a fixed band: by far the most expensive part of a night frame
+# (~290 ms at 1920×1080 on a 2016 laptop CPU). The band never moves and only its strength
+# changes, slowly, so it is drawn once into a layer and pasted on every frame.
+
+MILKY_WAY_STEPS = 100   # strength levels a layer is kept for (max alpha 0.07 → steps of 0.0007)
+_MILKY_WAY_MAX = 0.07
+
+
+def draw_milky_way(cr, W, H, alpha):
+    """The Milky Way band, straight onto cr; alpha is its strength (0–0.07)."""
+    rng = random.Random(42)
+    pdx, pdy = 1.2 * W, -0.45 * H
+    plen = math.sqrt(pdx * pdx + pdy * pdy)
+    nx, ny = -pdy / plen, pdx / plen
+    for i in range(180):
+        t      = i / 179.0
+        cx     = W * (-0.1 + t * 1.2)
+        cy     = H * (0.55 - t * 0.45)
+        spread = rng.gauss(0, H * 0.09)
+        bx     = cx + nx * spread + rng.uniform(-W * 0.01, W * 0.01)
+        by     = cy + ny * spread + rng.uniform(-H * 0.01, H * 0.01)
+        bw     = W * rng.uniform(0.05, 0.14)
+        bh     = H * rng.uniform(0.05, 0.13)
+        a      = alpha * rng.uniform(0.3, 1.0)
+        _soft_puff(cr, bx, by, bw, bh, 0.60, 0.65, 0.80, a)
+
+
+class MilkyWayLayer:
+    """
+    The Milky Way rendered once per screen size and strength level, then reused. Two sizes are
+    kept, so the wallpaper export (another size) doesn't throw away the screen's layer.
+    """
+
+    def __init__(self):
+        self._layers = {}   # (W, H) → (level, surface)
+
+    def paint(self, cr, W, H, alpha):
+        level = max(0, min(MILKY_WAY_STEPS, round(alpha / _MILKY_WAY_MAX * MILKY_WAY_STEPS)))
+        if level == 0:
+            return
+        key = (int(W), int(H))
+        cached = self._layers.get(key)
+        if cached is None or cached[0] != level:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, *key)
+            draw_milky_way(cairo.Context(surf), W, H, level * _MILKY_WAY_MAX / MILKY_WAY_STEPS)
+            if key not in self._layers and len(self._layers) >= 2:
+                self._layers.pop(next(iter(self._layers)))
+            self._layers[key] = cached = (level, surf)
+        cr.save()
+        cr.set_source_surface(cached[1], 0, 0)
+        cr.paint()
+        cr.restore()
+
+
 # ─── Cloud rendering ─────────────────────────────────────────────────────────
 
 def _soft_puff(cr, cx, cy, rx, ry, r, g, b, alpha, edge=None):
