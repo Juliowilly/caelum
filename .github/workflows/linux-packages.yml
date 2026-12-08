@@ -1,7 +1,8 @@
 # Linux release packages built in CI instead of locally (replaces `make snap` and `make flatpak-bundle`,
 # so snapcraft, LXD and the Flatpak SDKs no longer need to live on the dev machine).
 # File names match what `make checksums` expects: caelum_<V>_amd64.snap and caelum-<V>.flatpak.
-# Fetch them with: gh run download --repo Juliowilly/caelum -n caelum-snap -n caelum-flatpak -D dist
+# Fetch them where `make checksums` looks (one artifact per call, or gh adds a subfolder per artifact):
+#   gh run download <run-id> -n caelum-snap -D .  &&  gh run download <run-id> -n caelum-flatpak -D dist
 name: Linux packages
 
 on:
