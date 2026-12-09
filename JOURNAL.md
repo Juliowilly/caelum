@@ -1765,6 +1765,11 @@ which is why daytime CPU looked normal.
   the orig came from HEAD, so a `-2` made after later commits (here JOURNAL and workflows) would
   have produced a different `caelum_1.5.6.orig.tar.gz`, which Launchpad rejects. The tag-built
   orig is byte-identical to the one uploaded with `1.5.6-1`.
+- Result (2026-12-09): `1.5.6-2` **built and published** on noble and resolute (96 tests ran and
+  passed in each build). The queued `1.5.6-1` builds failed as expected.
+- The first resolute upload was rejected ("buildinfo: multiple stanzas") although the local file was
+  clean (good signature, SHA-256 matching the .changes): damaged in the FTP transfer. Re-sent the same
+  signed files with `dput -f`; accepted.
 
 ### Merged into `windows` (2026-12-08)
 - `master` (1.5.6) merged into `windows`, so the Windows canvas gets the cached Milky Way (the
