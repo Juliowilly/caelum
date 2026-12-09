@@ -1638,3 +1638,6 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
 - Channels: GitHub Release (.deb local; .snap/.flatpak from the "Linux packages" run on the tag),
   PPA (noble, resolute; first release with the fixed Build-Depends), Snap Store **beta** through the
   "Snap Store beta" workflow. Stable waits for the user's test.
+- Done (2026-12-09): GitHub Release v1.5.7 (the 4 assets downloaded back and checked against
+  SHA256SUMS); PPA 1.5.7-1 sent for noble and resolute; Snap Store **beta = revision 15** (1.5.7).
+  The Store showed stable = 1.5.6 (rev 14) at that point: promoted outside this session.
