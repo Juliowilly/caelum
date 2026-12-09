@@ -1600,3 +1600,8 @@ which is why daytime CPU looked normal.
 - The first resolute upload was rejected ("buildinfo: multiple stanzas") although the local file was
   clean (good signature, SHA-256 matching the .changes): damaged in the FTP transfer. Re-sent the same
   signed files with `dput -f`; accepted.
+- Snap Store (2026-12-09): secret `SNAPCRAFT_STORE_CREDENTIALS` set (export-login limited to caelum,
+  beta channel, expires 2027-12-31); `gh workflow run "Snap Store beta" -f tag=v1.5.6` checked the
+  Release's SHA-256 and published **revision 14 to beta**. Stable stays 1.5.5 (rev 13) until the user
+  has tested the beta. Note: `snapcraft export-login` writes the file read-only (0400), so
+  `shred -u` needs `chmod u+w` first.
