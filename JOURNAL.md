@@ -1646,3 +1646,5 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
   `.2` (`packaging/ppa-upload.sh --upload 2`, same orig): **1.5.7-1~ubuntu24.04.2 and
   1.5.7-1~ubuntu26.04.2 built and published.** (The `dput -f` re-send of resolute `.1` was accepted
   later too; `.2` supersedes it.)
+- Snap Store (2026-12-09): after the user's test of the beta, **revision 15 (1.5.7) promoted to
+  stable** (`snapcraft release caelum 15 stable`). 1.5.7 is now on every channel.
