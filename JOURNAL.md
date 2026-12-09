@@ -1630,3 +1630,11 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
   turn, two sizes, nothing drawn or kept outside twilight.
 - Not addressed (same profile): ~11 ms/frame of `cairo paint` (landscape and weather) and ~18 ms/frame
   inside `Gtk.main` (likely compositing the transparent full-screen window, opaque_sky off).
+
+### Release 1.5.7 (beta)
+- PR #3 merged; version 1.5.7 in `caelum/__init__.py`, `debian/changelog` (1.5.7-1) and the metainfo
+  (screenshot URLs pinned to `v1.5.7`; not re-rendered, the glows look the same).
+- The user chose to skip promoting 1.5.6 to stable and to test 1.5.7 in beta instead.
+- Channels: GitHub Release (.deb local; .snap/.flatpak from the "Linux packages" run on the tag),
+  PPA (noble, resolute; first release with the fixed Build-Depends), Snap Store **beta** through the
+  "Snap Store beta" workflow. Stable waits for the user's test.
