@@ -1605,3 +1605,28 @@ which is why daytime CPU looked normal.
   Release's SHA-256 and published **revision 14 to beta**. Stable stays 1.5.5 (rev 13) until the user
   has tested the beta. Note: `snapcraft export-login` writes the file read-only (0400), so
   `shred -u` needs `chmod u+w` first.
+
+---
+
+## Session 16 — Twilight CPU: the dawn/dusk glows are drawn once (2026-12-09)
+
+**Problem (measured by the cleanup session on the user's T460s, 1.5.6-2 .deb, 1920×1080, sun just
+below the horizon):** Caelum still used **~82 % of a core at dawn and dusk**. cProfile over 30 s of
+the real app: `_draw_horizon_effects` took 22.8 s, i.e. **78 ms a frame**, nearly all in `cairo fill`
+of two radial gradients: the Belt of Venus (radius 0.58·W) and the pre-glow (0.52·W), each covering
+most of the screen. The 1.5.6 night benchmark missed it because the sun was below -12°.
+
+### Fix
+- `gtk_ui/clouds.py`: `twilight_glows()` (the two glows as data: position, radius, colour stops),
+  `draw_twilight_glows()` and `TwilightGlowLayer`, the same pattern as `MilkyWayLayer`: the glows are
+  rendered into an ARGB32 layer that is reused until the sun's elevation moves `TWILIGHT_EL_STEP`
+  (0.05°, a glow alpha change < 1/255) or a glow moves a whole pixel (sun azimuth or compass facing).
+  The sun moves ~0.25°/min, so the layer is redrawn every ~12 s. Two sizes kept (wallpaper export).
+- `gtk_ui/window.py`: `_draw_horizon_effects` pastes the layer; the golden-hour band and haze (cheap
+  linear gradients) are unchanged.
+- Result at 1920×1080 (dev machine): horizon effects **63 ms → 4–6 ms a frame** (sun moving at its
+  real speed over 2 simulated minutes: 4.4 ms). Compared with the 1.5.6 code: max 2/255, mean ≤ 0.14.
+- `tests/test_twilight_glow.py`: fidelity, reuse while the sun barely moves, redraw on a step or a
+  turn, two sizes, nothing drawn or kept outside twilight.
+- Not addressed (same profile): ~11 ms/frame of `cairo paint` (landscape and weather) and ~18 ms/frame
+  inside `Gtk.main` (likely compositing the transparent full-screen window, opaque_sky off).
