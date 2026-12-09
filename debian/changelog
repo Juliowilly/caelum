@@ -1,3 +1,12 @@
+caelum (1.5.7-1) unstable; urgency=medium
+
+  * New upstream release 1.5.7.
+    - Much lower CPU use at dawn and dusk: the twilight glows (Belt of Venus
+      and the glow before sunrise) are drawn once and reused while the sun
+      moves, instead of on every frame.
+
+ -- Juliowilly <jw.adamagaba@gmail.com>  Wed, 09 Dec 2026 05:49:04 +0000
+
 caelum (1.5.6-2) unstable; urgency=medium
 
   * Build-Depends: add python3-gi, python3-gi-cairo, python3-cairo,

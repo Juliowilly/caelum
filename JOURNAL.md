@@ -1770,8 +1770,51 @@ which is why daytime CPU looked normal.
 - The first resolute upload was rejected ("buildinfo: multiple stanzas") although the local file was
   clean (good signature, SHA-256 matching the .changes): damaged in the FTP transfer. Re-sent the same
   signed files with `dput -f`; accepted.
+- Snap Store (2026-12-09): secret `SNAPCRAFT_STORE_CREDENTIALS` set (export-login limited to caelum,
+  beta channel, expires 2027-12-31); `gh workflow run "Snap Store beta" -f tag=v1.5.6` checked the
+  Release's SHA-256 and published **revision 14 to beta**. Stable stays 1.5.5 (rev 13) until the user
+  has tested the beta. Note: `snapcraft export-login` writes the file read-only (0400), so
+  `shred -u` needs `chmod u+w` first.
 
 ### Merged into `windows` (2026-12-08)
 - `master` (1.5.6) merged into `windows`, so the Windows canvas gets the cached Milky Way (the
   "caching the static layers" follow-up from Session 14). Only JOURNAL.md conflicted (Sessions 14
   and 15 both appended here); both kept.
+
+- Merged again on 2026-12-09: 1.5.7 (cached twilight glows, Session 16) and the PPA fix.
+
+---
+
+## Session 16 — Twilight CPU: the dawn/dusk glows are drawn once (2026-12-09)
+
+**Problem (measured by the cleanup session on the user's T460s, 1.5.6-2 .deb, 1920×1080, sun just
+below the horizon):** Caelum still used **~82 % of a core at dawn and dusk**. cProfile over 30 s of
+the real app: `_draw_horizon_effects` took 22.8 s, i.e. **78 ms a frame**, nearly all in `cairo fill`
+of two radial gradients: the Belt of Venus (radius 0.58·W) and the pre-glow (0.52·W), each covering
+most of the screen. The 1.5.6 night benchmark missed it because the sun was below -12°.
+
+### Fix
+- `gtk_ui/clouds.py`: `twilight_glows()` (the two glows as data: position, radius, colour stops),
+  `draw_twilight_glows()` and `TwilightGlowLayer`, the same pattern as `MilkyWayLayer`: the glows are
+  rendered into an ARGB32 layer that is reused until the sun's elevation moves `TWILIGHT_EL_STEP`
+  (0.05°, a glow alpha change < 1/255) or a glow moves a whole pixel (sun azimuth or compass facing).
+  The sun moves ~0.25°/min, so the layer is redrawn every ~12 s. Two sizes kept (wallpaper export).
+- `gtk_ui/window.py`: `_draw_horizon_effects` pastes the layer; the golden-hour band and haze (cheap
+  linear gradients) are unchanged.
+- Result at 1920×1080 (dev machine): horizon effects **63 ms → 4–6 ms a frame** (sun moving at its
+  real speed over 2 simulated minutes: 4.4 ms). Compared with the 1.5.6 code: max 2/255, mean ≤ 0.14.
+- `tests/test_twilight_glow.py`: fidelity, reuse while the sun barely moves, redraw on a step or a
+  turn, two sizes, nothing drawn or kept outside twilight.
+- Not addressed (same profile): ~11 ms/frame of `cairo paint` (landscape and weather) and ~18 ms/frame
+  inside `Gtk.main` (likely compositing the transparent full-screen window, opaque_sky off).
+
+### Release 1.5.7 (beta)
+- PR #3 merged; version 1.5.7 in `caelum/__init__.py`, `debian/changelog` (1.5.7-1) and the metainfo
+  (screenshot URLs pinned to `v1.5.7`; not re-rendered, the glows look the same).
+- The user chose to skip promoting 1.5.6 to stable and to test 1.5.7 in beta instead.
+- Channels: GitHub Release (.deb local; .snap/.flatpak from the "Linux packages" run on the tag),
+  PPA (noble, resolute; first release with the fixed Build-Depends), Snap Store **beta** through the
+  "Snap Store beta" workflow. Stable waits for the user's test.
+- Done (2026-12-09): GitHub Release v1.5.7 (the 4 assets downloaded back and checked against
+  SHA256SUMS); PPA 1.5.7-1 sent for noble and resolute; Snap Store **beta = revision 15** (1.5.7).
+  The Store showed stable = 1.5.6 (rev 14) at that point: promoted outside this session.

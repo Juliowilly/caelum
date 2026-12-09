@@ -36,7 +36,8 @@ from ..core.weather import (
 from ..core import observed, snapstore
 from ..core.net import coord, get_json
 from .clouds import (
-    MilkyWayLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck, draw_mid_sheet,
+    MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
+    draw_mid_sheet,
 )
 from . import sandbox
 from .landscape import Landscape
@@ -99,6 +100,7 @@ class SkyTracker(Gtk.Window):
         self._astro_cache        = None   # (sun_el, sun_az, m_el, m_az, phase, age, m_bright)
         self._astro_cache_t      = 0.0    # time.monotonic() of last astro recalc
         self._milky_way          = MilkyWayLayer()
+        self._twilight           = TwilightGlowLayer()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
         self._cmp_r   = 46
@@ -1113,41 +1115,9 @@ class SkyTracker(Gtk.Window):
         """Layered horizon effects: Belt of Venus, pre-glow, golden-hour band, atmospheric haze."""
         y0 = H * 0.72
 
-        # ── Belt of Venus: pink/mauve arch on the anti-solar horizon at twilight ──
-        # Visible when sun is -1° to -10°, opposite the sunset/sunrise direction.
-        if -10.0 < sun_el < -0.5:
-            anti_az  = (sun_az + 180.0) % 360.0
-            anti_rel = ((anti_az - get_facing() + 180.0) % 360.0) - 180.0
-            if abs(anti_rel) < 120.0:
-                anti_t  = _clamp((anti_rel + 120.0) / 240.0, 0.0, 1.0)
-                ax      = W * 0.06 + anti_t * (W * 0.88)
-                intens  = _clamp(1.0 - abs(sun_el + 5.0) / 5.0, 0.0, 1.0) ** 1.4
-                bv_r    = W * 0.58
-                bv = cairo.RadialGradient(ax, y0, 0, ax, y0, bv_r)
-                bv.add_color_stop_rgba(0.00, 0.88, 0.52, 0.72, intens * 0.42)
-                bv.add_color_stop_rgba(0.18, 0.72, 0.38, 0.62, intens * 0.28)
-                bv.add_color_stop_rgba(0.45, 0.45, 0.20, 0.48, intens * 0.12)
-                bv.add_color_stop_rgba(1.00, 0.00, 0.00, 0.00, 0.00)
-                cr.arc(ax, y0, bv_r, 0, 2 * math.pi)
-                cr.set_source(bv)
-                cr.fill()
-
-        # ── Pre-glow: sun just below horizon (-12° to 0°) ────────────────────
-        # Deep orange-red radial bloom centred on the sun's horizon point.
-        if -12.0 < sun_el < 0.0:
-            sun_rel = ((sun_az - get_facing() + 180.0) % 360.0) - 180.0
-            sun_t   = _clamp((sun_rel + 120.0) / 240.0, 0.0, 1.0)
-            gx      = W * 0.06 + sun_t * (W * 0.88)
-            intens  = _clamp(1.0 - abs(sun_el) / 12.0, 0.0, 1.0) ** 1.5
-            gr      = W * 0.52
-            grd = cairo.RadialGradient(gx, y0, 0, gx, y0, gr)
-            grd.add_color_stop_rgba(0.00, 1.00, 0.45, 0.02, intens * 0.60)
-            grd.add_color_stop_rgba(0.22, 1.00, 0.30, 0.01, intens * 0.32)
-            grd.add_color_stop_rgba(0.55, 0.80, 0.15, 0.00, intens * 0.10)
-            grd.add_color_stop_rgba(1.00, 0.00, 0.00, 0.00, 0.00)
-            cr.arc(gx, y0, gr, 0, 2 * math.pi)
-            cr.set_source(grd)
-            cr.fill()
+        # ── Belt of Venus and pre-glow (twilight): drawn into a layer that is reused while the
+        # sun stays put, because filling these two screen-wide gradients cost ~78 ms a frame
+        self._twilight.paint(cr, W, H, sun_el, sun_az, get_facing())
 
         # ── Golden-hour band: warm strip across the full horizon ──────────────
         # Peaks near sun_el ≈ 2°; fades out above 15° and below -6°.

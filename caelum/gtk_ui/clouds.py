@@ -102,6 +102,92 @@ class MilkyWayLayer:
         cr.restore()
 
 
+# ─── Twilight glows ──────────────────────────────────────────────────────────
+# The Belt of Venus and the pre-glow are radial gradients 0.52–0.58 screen widths across: at dawn
+# and dusk they took ~78 ms of every frame at 1920×1080 (2016 laptop CPU). They follow the sun,
+# which moves ~0.25°/min, so they are drawn into a layer that is redrawn only when the sun's
+# elevation has moved TWILIGHT_EL_STEP or a glow has moved a whole pixel.
+
+TWILIGHT_EL_STEP = 0.05   # degrees of sun elevation per layer (glow alpha changes < 1/255 a step)
+
+
+def twilight_glows(W, H, sun_el, sun_az, facing, snap=False):
+    """
+    The twilight glows for this sun as a tuple of (x, y, radius, colour stops), back to front.
+    snap rounds x to a whole pixel, so a cached layer is reused until a glow really moves.
+    """
+    y0 = H * 0.72
+    glows = []
+
+    def place(az):
+        rel = ((az - facing + 180.0) % 360.0) - 180.0
+        x = W * 0.06 + _clamp((rel + 120.0) / 240.0, 0.0, 1.0) * (W * 0.88)
+        return rel, (round(x) if snap else x)
+
+    # Belt of Venus: pink/mauve arch on the anti-solar horizon, sun -10° to -0.5°
+    if -10.0 < sun_el < -0.5:
+        rel, x = place((sun_az + 180.0) % 360.0)
+        if abs(rel) < 120.0:
+            i = _clamp(1.0 - abs(sun_el + 5.0) / 5.0, 0.0, 1.0) ** 1.4
+            glows.append((x, y0, W * 0.58, (
+                (0.00, 0.88, 0.52, 0.72, i * 0.42),
+                (0.18, 0.72, 0.38, 0.62, i * 0.28),
+                (0.45, 0.45, 0.20, 0.48, i * 0.12),
+                (1.00, 0.00, 0.00, 0.00, 0.00))))
+
+    # Pre-glow: deep orange-red bloom on the sun's horizon point, sun -12° to 0°
+    if -12.0 < sun_el < 0.0:
+        _, x = place(sun_az)
+        i = _clamp(1.0 - abs(sun_el) / 12.0, 0.0, 1.0) ** 1.5
+        glows.append((x, y0, W * 0.52, (
+            (0.00, 1.00, 0.45, 0.02, i * 0.60),
+            (0.22, 1.00, 0.30, 0.01, i * 0.32),
+            (0.55, 0.80, 0.15, 0.00, i * 0.10),
+            (1.00, 0.00, 0.00, 0.00, 0.00))))
+    return tuple(glows)
+
+
+def draw_twilight_glows(cr, glows):
+    """Fill the glows from twilight_glows() straight onto cr."""
+    for x, y, r, stops in glows:
+        pat = cairo.RadialGradient(x, y, 0, x, y, r)
+        for stop in stops:
+            pat.add_color_stop_rgba(*stop)
+        cr.arc(x, y, r, 0, 2 * math.pi)
+        cr.set_source(pat)
+        cr.fill()
+
+
+class TwilightGlowLayer:
+    """
+    The twilight glows rendered once and reused while the sun stays within one elevation step
+    and the glows within a pixel. Two sizes are kept, like MilkyWayLayer.
+    """
+
+    def __init__(self):
+        self._layers = {}   # (W, H) → (glows, surface)
+
+    def paint(self, cr, W, H, sun_el, sun_az, facing):
+        if not -12.0 < sun_el < 0.0:          # no glow outside twilight: nothing to keep
+            return
+        el = round(sun_el / TWILIGHT_EL_STEP) * TWILIGHT_EL_STEP
+        glows = twilight_glows(W, H, el, sun_az, facing, snap=True)
+        if not glows:
+            return
+        key = (int(W), int(H))
+        cached = self._layers.get(key)
+        if cached is None or cached[0] != glows:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, *key)
+            draw_twilight_glows(cairo.Context(surf), glows)
+            if key not in self._layers and len(self._layers) >= 2:
+                self._layers.pop(next(iter(self._layers)))
+            self._layers[key] = cached = (glows, surf)
+        cr.save()
+        cr.set_source_surface(cached[1], 0, 0)
+        cr.paint()
+        cr.restore()
+
+
 # ─── Cloud rendering ─────────────────────────────────────────────────────────
 
 def _soft_puff(cr, cx, cy, rx, ry, r, g, b, alpha, edge=None):
