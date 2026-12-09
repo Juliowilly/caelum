@@ -1641,3 +1641,8 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
 - Done (2026-12-09): GitHub Release v1.5.7 (the 4 assets downloaded back and checked against
   SHA256SUMS); PPA 1.5.7-1 sent for noble and resolute; Snap Store **beta = revision 15** (1.5.7).
   The Store showed stable = 1.5.6 (rev 14) at that point: promoted outside this session.
+- PPA 1.5.7 (2026-12-09): a Launchpad outage hit the first upload: resolute was rejected ("HTTP
+  Error 503") and noble's build failed after 3 min with no build log. Re-sent both as series revision
+  `.2` (`packaging/ppa-upload.sh --upload 2`, same orig): **1.5.7-1~ubuntu24.04.2 and
+  1.5.7-1~ubuntu26.04.2 built and published.** (The `dput -f` re-send of resolute `.1` was accepted
+  later too; `.2` supersedes it.)
