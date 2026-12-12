@@ -1761,3 +1761,5 @@ gradients (the widest 16× the sun's radius) blended with SCREEN, filled on ever
 - Done (2026-12-12): GitHub Release v1.5.8 (4 assets checked back against SHA256SUMS); PPA 1.5.8-1
   sent for noble and resolute; Snap Store **beta = revision 16** (1.5.8), stable still 1.5.7 (rev 15).
 - PPA 1.5.8-1 (2026-12-12): **built and published on noble and resolute** at the first try.
+- Snap Store (2026-12-12): after the user's test (the .deb 1.5.8-1 was installed), **revision 16
+  (1.5.8) promoted to stable**. 1.5.8 is now on every channel.
