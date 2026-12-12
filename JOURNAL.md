@@ -1648,3 +1648,42 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
   later too; `.2` supersedes it.)
 - Snap Store (2026-12-09): after the user's test of the beta, **revision 15 (1.5.7) promoted to
   stable** (`snapcraft release caelum 15 stable`). 1.5.7 is now on every channel.
+
+---
+
+## Session 17 — Idle CPU: repaint once a second when nothing animates (2026-12-12)
+
+**Problem (measured by the cleanup session, then here):** 1.5.7 from apt used **~33 % of a core all
+day** (36 % over 40 s here, real process). `GLib.timeout_add(100, _tick)` repainted 10 times a second,
+and each frame cost ~11 ms of painting plus ~18 ms of compositing the transparent full-screen window,
+although nothing on screen changes faster than once a second outside real animations: the sun, moon
+and stars are recomputed once a second, the cloud layer drifts at most once a second, and the clock
+shows seconds.
+
+### Fix
+- New `gtk_ui/pacing.py`: `frame_due(now, last_frame, animating)`. Idle: one frame per wall-clock
+  second, on the first tick after the second changes (the clock never skips a second), at most
+  `IDLE_PERIOD` apart. Animating: every tick (10 frames/s) as before.
+- `window.py`: `_tick` asks `frame_due`; `_animating()` = rain/snow (incl. lightning), a shooting star
+  in flight, or the explore mode (hover labels). Everything else that changes the picture (weather,
+  settings, clicks, hover, update notes) already called `queue_draw` itself; the hardware compass did
+  not, so `_apply_heading` now repaints when the heading moves ≥ 0.1°.
+- Shooting stars spawned with a 0.6 % chance **per frame**, which assumed 10 frames/s: now
+  `pacing.spawn_chance(0.06/s, dt)`, the same ~1 every 17 s at any frame rate. (Lightning keeps its
+  per-frame chance: it only happens during rain, which runs at 10 frames/s.)
+- Astro cache and cloud-drift refresh thresholds 1.0 → 0.9 s, and the drift step clamp 1.0 → 2.0 s, so
+  idle frames ~1 s apart (± a tick) still move clouds every frame and at the right speed.
+- `tests/test_pacing.py`: 1 frame/s idle, no skipped clock second over 300 s with timer jitter, gaps,
+  10 frames/s when animating, spawn rate equal at 1 and 10 frames/s (also through
+  `SkyTracker._maybe_spawn_meteor`), no burst after a pause.
+
+### Measurements (real process, 40 s after 20 s warm-up, same temporary copy of the user's config;
+dusk = the same latitude moved in longitude so the sun was at -4° and setting)
+| | 1.5.7 | this branch |
+|---|---|---|
+| day | 30.3 % | **8.4 %** |
+| dusk | 34.7 % | **15.9 %** |
+- Profile of the new code: day 1.3 frames/s at ~70 ms each. The cloud layer is redrawn on every idle
+  frame (clouds move 1–2 px a second), so its cost is no longer spread over 10 frames. Dusk: the sun
+  passed -5° during the run, so shooting stars ran at 10 frames/s about half the time (real animation).
+- Next step if needed: scroll the cached cloud layers instead of redrawing them each second.
