@@ -1842,3 +1842,4 @@ so the sun was ~−3° and setting. One run each.
 - The tag's "Linux packages" run failed once in the flatpak job (runner: "Invalid cross-device link"
   updating the GNOME SDK, then a segfault in xvfb-run); the same commit built on master. Re-running
   the failed job passed.
+- PPA 1.5.9-1 (2026-12-12): **built on noble and resolute** at the first try.
