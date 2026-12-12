@@ -1,3 +1,14 @@
+caelum (1.5.8-1) unstable; urgency=medium
+
+  * New upstream release 1.5.8.
+    - Much lower CPU use all day: when nothing animates, the sky is repainted
+      once a second (on the clock's second) instead of 10 times; rain, snow,
+      lightning and shooting stars still animate at 10 frames a second.
+    - Cumulus clouds are drawn once and pasted while they drift.
+    - The sun's glare is merged once into one image.
+
+ -- Juliowilly <jw.adamagaba@gmail.com>  Sat, 12 Dec 2026 09:55:52 +0000
+
 caelum (1.5.7-1) unstable; urgency=medium
 
   * New upstream release 1.5.7.

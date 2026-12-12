@@ -1751,3 +1751,10 @@ gradients (the widest 16× the sun's radius) blended with SCREEN, filled on ever
   app 16.6/17.3 → **6.7/6.3 ms**; CPU 8.3/8.4 % → **7.1/7.6 %**; a frame 80/83 → 68/74 ms.
 - What remains in a ~70 ms frame is mostly the cloud layer when it moves (pasting large near
   cumulus) and the SCREEN paste itself (~6 ms in the app, inside the veil group).
+- PR #6 merged (2026-12-12).
+
+### Release 1.5.8 (beta)
+- Version 1.5.8 (PRs #4 idle frame pacing, #5 cumulus sprites, #6 sun bloom) in `caelum/__init__.py`,
+  `debian/changelog` (1.5.8-1) and the metainfo (screenshots pinned to `v1.5.8`, not re-rendered:
+  same look). Channels: GitHub Release, PPA (noble, resolute), Snap Store **beta**; stable waits for
+  the user's test.
