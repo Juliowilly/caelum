@@ -1758,3 +1758,5 @@ gradients (the widest 16× the sun's radius) blended with SCREEN, filled on ever
   `debian/changelog` (1.5.8-1) and the metainfo (screenshots pinned to `v1.5.8`, not re-rendered:
   same look). Channels: GitHub Release, PPA (noble, resolute), Snap Store **beta**; stable waits for
   the user's test.
+- Done (2026-12-12): GitHub Release v1.5.8 (4 assets checked back against SHA256SUMS); PPA 1.5.8-1
+  sent for noble and resolute; Snap Store **beta = revision 16** (1.5.8), stable still 1.5.7 (rev 15).
