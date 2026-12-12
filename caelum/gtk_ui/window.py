@@ -38,7 +38,7 @@ from .clouds import (
     MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
     draw_mid_sheet,
 )
-from . import sandbox
+from . import pacing, sandbox
 from .landscape import Landscape
 from . import precip as wx
 from .settings import SettingsDialog
@@ -104,6 +104,8 @@ class SkyTracker(Gtk.Window):
         self._cmp_r   = 46
         self._moonrise = self._moonset = None
         self._meteors  = []
+        self._meteor_t = None   # time.time() of the last shooting-star draw (spawn rate per second)
+        self._last_frame = None # time.time() of the last repaint (frame pacing)
         self._storm    = wx.Storm()
         self._update   = None    # version of a newer snap revision installed while running
         self._waiting  = None    # version of a newer snap waiting in the store (installs on close)
@@ -123,7 +125,7 @@ class SkyTracker(Gtk.Window):
         self._refresh_day()
         self._fetch_weather_async()
         self._fetch_city_name()
-        GLib.timeout_add(100,              self._tick)
+        GLib.timeout_add(pacing.TICK_MS,   self._tick)
         GLib.timeout_add_seconds(5,        self._watch_weather)
         GLib.timeout_add_seconds(60,       self._check_update)
         if sandbox.snap_identity():
@@ -236,6 +238,9 @@ class SkyTracker(Gtk.Window):
         return True
 
     def _apply_heading(self, hdg):
+        # The sky is no longer repainted 10 times a second when idle: repaint when the view turns
+        if self._hw_heading is None or abs((hdg - self._hw_heading + 180) % 360 - 180) >= 0.1:
+            self.da.queue_draw()
         self._hw_heading = hdg
         return False
 
@@ -309,8 +314,17 @@ class SkyTracker(Gtk.Window):
     def _tick(self):
         if datetime.date.today() != self._last_date:
             self._refresh_day()
-        self.da.queue_draw()
+        if pacing.frame_due(time.time(), self._last_frame, self._animating()):
+            self.da.queue_draw()
         return True
+
+    def _animating(self):
+        """Does something on screen move faster than once a second? (see pacing.py)"""
+        if not self.cfg.get('app_enabled', True):
+            return False
+        return (self._clouds.get('precip', 0.0) > 0   # rain/snow particles, lightning
+                or bool(self._meteors)                 # a shooting star in flight
+                or self._exploring())                  # hover labels follow the mouse
 
     # ── Weather ──────────────────────────────────────────────────────────────
 
@@ -646,6 +660,7 @@ class SkyTracker(Gtk.Window):
     # ── Draw dispatch ────────────────────────────────────────────────────────
 
     def _on_draw(self, _w, cr):
+        self._last_frame = time.time()
         cfg   = self.cfg
         alloc = self.da.get_allocation()
         W, H  = alloc.width, alloc.height
@@ -661,7 +676,7 @@ class SkyTracker(Gtk.Window):
         clean  = cfg.get('clean_mode', False)
 
         t_now = time.monotonic()
-        if self._astro_cache is None or t_now - self._astro_cache_t >= 1.0:
+        if self._astro_cache is None or t_now - self._astro_cache_t >= 0.9:   # idle frames: ~1 s
             sun_el, sun_az = solar_position(lat, lon, utc)
             m_el,   m_az   = moon_position(lat, lon, utc)
             phase,  age    = moon_phase_age(utc)
@@ -1319,7 +1334,7 @@ class SkyTracker(Gtk.Window):
         direction, moves clouds across the view.
         """
         now = time.monotonic()
-        dt  = _clamp(now - self._drift_t, 0.0, 1.0)   # no jump after suspend
+        dt  = _clamp(now - self._drift_t, 0.0, 2.0)   # idle frames ~1 s apart; no jump after suspend
         self._drift_t = now
         wind_spd = max(clouds.get('wind_speed', 0.0), 1.5)   # winds aloft are rarely calm
         wind_to  = (clouds.get('wind_dir', 0.0) + 180.0) % 360.0
@@ -1352,7 +1367,7 @@ class SkyTracker(Gtk.Window):
         motion = (tuple(drift.values()), offset)
         now    = time.monotonic()
         if self._cloud_key is None or scene != self._cloud_key[0] or (
-                motion != self._cloud_key[1] and now - self._cloud_t >= 1.0):
+                motion != self._cloud_key[1] and now - self._cloud_t >= 0.9):   # idle frames: ~1 s
             surf = cr.get_target().create_similar(cairo.Content.COLOR_ALPHA, W // 2, H // 2)
             ctx  = cairo.Context(surf)
             ctx.scale(0.5, 0.5)
@@ -1641,9 +1656,12 @@ class SkyTracker(Gtk.Window):
     # ── Shooting stars ───────────────────────────────────────────────────────
 
     def _maybe_spawn_meteor(self, W, H):
-        if random.random() > 0.006:
-            return
+        # About one every 17 s (0.06/s, the old 0.6 % a frame at 10 frames/s), whatever the frame rate
         now = time.time()
+        dt  = 0.1 if self._meteor_t is None else now - self._meteor_t
+        self._meteor_t = now
+        if random.random() > pacing.spawn_chance(0.06, dt):
+            return
         rng = random.Random(int(now * 1000))
         sx  = rng.uniform(0.05 * W, 0.92 * W)
         sy  = rng.uniform(0.03 * H, 0.42 * H)
