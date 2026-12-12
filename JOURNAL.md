@@ -1830,3 +1830,4 @@ so the sun was ~−3° and setting. One run each.
   redraw (the whole-window paint and compositing, and the cumulus). Memory: +4 to +20 MB.
 - A first series was spoiled: two runs read 0.7 % and 0.2 % (the desktop got covered for a while);
   those two pairs were measured again. Check with the installed instance before and after a series.
+- PR #7 merged (2026-12-12) at the user's request, knowing the gain is small. Not released yet.
