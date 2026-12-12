@@ -35,7 +35,7 @@ from ..core.weather import (
 from ..core import observed, snapstore
 from ..core.net import coord, get_json
 from .clouds import (
-    MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
+    CumulusSprites, MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
     draw_mid_sheet,
 )
 from . import pacing, sandbox
@@ -99,6 +99,7 @@ class SkyTracker(Gtk.Window):
         self._astro_cache_t      = 0.0    # time.monotonic() of last astro recalc
         self._milky_way          = MilkyWayLayer()
         self._twilight           = TwilightGlowLayer()
+        self._cumulus            = CumulusSprites()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
         self._cmp_r   = 46
@@ -1419,7 +1420,8 @@ class SkyTracker(Gtk.Window):
         # from under a ceiling) fade into it as it closes
         draw_deck(cr, W, H, deck, top_col, dark_col, drift=drift['low'])
         self._draw_faded(cr, 1.0 - deck ** 2, draw_cumulus,
-                         W, H, low_cov, top_col, dark_col, wmo=wmo, offset=offset)
+                         W, H, low_cov, top_col, dark_col, wmo=wmo, offset=offset,
+                         sprites=self._cumulus)
 
         # Celestial body glow: illuminates clouds around sun/moon position
         if pos:

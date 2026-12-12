@@ -1687,3 +1687,39 @@ dusk = the same latitude moved in longitude so the sun was at -4° and setting)
   frame (clouds move 1–2 px a second), so its cost is no longer spread over 10 frames. Dusk: the sun
   passed -5° during the run, so shooting stars ran at 10 frames/s about half the time (real animation).
 - Next step if needed: scroll the cached cloud layers instead of redrawing them each second.
+
+---
+
+## Session 18 — Cumulus drawn once and pasted (2026-12-12)
+
+After PR #4 (1 frame/s when idle) the remaining day cost was the cloud layer, redrawn on every idle
+frame because clouds move 1–2 px a second. Bench of each layer at 1920×1080 (half-res target, as
+the window draws it): cirrus ~7 ms, altocumulus 12–16, deck 3–13, **cumulus 90–375 ms** (100+
+clouds of ~10 soft puffs each, plus the distant bank ~12 ms). Cumulus don't scroll: they move in
+perspective, so a layer-wide scroll wouldn't do; each cloud is cached instead.
+
+### Change
+- `gtk_ui/clouds.py`: `_cumulus_cloud` split into `_cumulus_shadow` (drawn directly), `cumulus_box`
+  and `_cumulus_body` (full strength; the old function still draws it into a clipped group).
+- `CumulusSprites`: each cloud (by index, seeded shape) is recorded once, cut to its ink, rendered
+  at device resolution on the pixel grid, then pasted at its exact position, stretched to its
+  current size, with its alpha. Redrawn only when its size changes by `CUMULUS_RESIZE` (3 %), or its
+  colours (1/255), viewing angle (`side`, 1/50) or anvil change. Clouds not drawn in a frame are
+  forgotten; two screen sizes kept (wallpaper export). The distant bank is cached the same way, as
+  a horizon strip keyed on cover, colours and facing. Memory: 2–5 MB.
+- `window.py`: one `CumulusSprites` passed to `draw_cumulus`.
+- Fidelity: a cloud just drawn is pasted pixel for pixel (max 3/255 over the layer). After drifting,
+  sprites are resampled/stretched instead of redrawn: mean diff 0.1–0.3/255, crisp edges move by a
+  fraction of a pixel on < 1 % of the layer's bytes.
+- `tests/test_cumulus_sprites.py`: fidelity (just drawn, and after 20 s of wind), redrawn only on
+  change (none when still, < 20 % after a second of wind, all on a light change), clouds that leave
+  are forgotten, two sizes kept.
+
+### Measurements
+- Bench, cumulus layer: cover 30 % 90 → **10 ms**, cover 60 % 356 → **31 ms** a frame.
+- Real process, 40 s, desktop visible (the user showed it: with windows covering the desktop GNOME
+  draws nothing and every build reads ~0 %), same temporary config copy, both with PR #4:
+  day (low cloud 44 %) 15.8 → **8.4 %**; simulated dusk (low cloud 8 %) 13.7 → 13.3 % (few cumulus).
+- Remaining by day (profile, ~95 ms a frame): pasting large near clouds (~0.7 ms each) and
+  **`_draw_sun`: 38 ms every frame** (three large SCREEN-blended bloom layers). The sun is the next
+  candidate for a cached layer.
