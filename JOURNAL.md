@@ -1823,3 +1823,131 @@ most of the screen. The 1.5.6 night benchmark missed it because the sun was belo
   `.2` (`packaging/ppa-upload.sh --upload 2`, same orig): **1.5.7-1~ubuntu24.04.2 and
   1.5.7-1~ubuntu26.04.2 built and published.** (The `dput -f` re-send of resolute `.1` was accepted
   later too; `.2` supersedes it.)
+- Snap Store (2026-12-09): after the user's test of the beta, **revision 15 (1.5.7) promoted to
+  stable** (`snapcraft release caelum 15 stable`). 1.5.7 is now on every channel.
+
+---
+
+## Session 17 — Idle CPU: repaint once a second when nothing animates (2026-12-12)
+
+**Problem (measured by the cleanup session, then here):** 1.5.7 from apt used **~33 % of a core all
+day** (36 % over 40 s here, real process). `GLib.timeout_add(100, _tick)` repainted 10 times a second,
+and each frame cost ~11 ms of painting plus ~18 ms of compositing the transparent full-screen window,
+although nothing on screen changes faster than once a second outside real animations: the sun, moon
+and stars are recomputed once a second, the cloud layer drifts at most once a second, and the clock
+shows seconds.
+
+### Fix
+- New `gtk_ui/pacing.py`: `frame_due(now, last_frame, animating)`. Idle: one frame per wall-clock
+  second, on the first tick after the second changes (the clock never skips a second), at most
+  `IDLE_PERIOD` apart. Animating: every tick (10 frames/s) as before.
+- `window.py`: `_tick` asks `frame_due`; `_animating()` = rain/snow (incl. lightning), a shooting star
+  in flight, or the explore mode (hover labels). Everything else that changes the picture (weather,
+  settings, clicks, hover, update notes) already called `queue_draw` itself; the hardware compass did
+  not, so `_apply_heading` now repaints when the heading moves ≥ 0.1°.
+- Shooting stars spawned with a 0.6 % chance **per frame**, which assumed 10 frames/s: now
+  `pacing.spawn_chance(0.06/s, dt)`, the same ~1 every 17 s at any frame rate. (Lightning keeps its
+  per-frame chance: it only happens during rain, which runs at 10 frames/s.)
+- Astro cache and cloud-drift refresh thresholds 1.0 → 0.9 s, and the drift step clamp 1.0 → 2.0 s, so
+  idle frames ~1 s apart (± a tick) still move clouds every frame and at the right speed.
+- `tests/test_pacing.py`: 1 frame/s idle, no skipped clock second over 300 s with timer jitter, gaps,
+  10 frames/s when animating, spawn rate equal at 1 and 10 frames/s (also through
+  `SkyTracker._maybe_spawn_meteor`), no burst after a pause.
+
+### Measurements (real process, 40 s after 20 s warm-up, same temporary copy of the user's config;
+dusk = the same latitude moved in longitude so the sun was at -4° and setting)
+| | 1.5.7 | this branch |
+|---|---|---|
+| day | 30.3 % | **8.4 %** |
+| dusk | 34.7 % | **15.9 %** |
+- Profile of the new code: day 1.3 frames/s at ~70 ms each. The cloud layer is redrawn on every idle
+  frame (clouds move 1–2 px a second), so its cost is no longer spread over 10 frames. Dusk: the sun
+  passed -5° during the run, so shooting stars ran at 10 frames/s about half the time (real animation).
+- Next step if needed: scroll the cached cloud layers instead of redrawing them each second.
+
+---
+
+## Session 18 — Cumulus drawn once and pasted (2026-12-12)
+
+After PR #4 (1 frame/s when idle) the remaining day cost was the cloud layer, redrawn on every idle
+frame because clouds move 1–2 px a second. Bench of each layer at 1920×1080 (half-res target, as
+the window draws it): cirrus ~7 ms, altocumulus 12–16, deck 3–13, **cumulus 90–375 ms** (100+
+clouds of ~10 soft puffs each, plus the distant bank ~12 ms). Cumulus don't scroll: they move in
+perspective, so a layer-wide scroll wouldn't do; each cloud is cached instead.
+
+### Change
+- `gtk_ui/clouds.py`: `_cumulus_cloud` split into `_cumulus_shadow` (drawn directly), `cumulus_box`
+  and `_cumulus_body` (full strength; the old function still draws it into a clipped group).
+- `CumulusSprites`: each cloud (by index, seeded shape) is recorded once, cut to its ink, rendered
+  at device resolution on the pixel grid, then pasted at its exact position, stretched to its
+  current size, with its alpha. Redrawn only when its size changes by `CUMULUS_RESIZE` (3 %), or its
+  colours (1/255), viewing angle (`side`, 1/50) or anvil change. Clouds not drawn in a frame are
+  forgotten; two screen sizes kept (wallpaper export). The distant bank is cached the same way, as
+  a horizon strip keyed on cover, colours and facing. Memory: 2–5 MB.
+- `window.py`: one `CumulusSprites` passed to `draw_cumulus`.
+- Fidelity: a cloud just drawn is pasted pixel for pixel (max 3/255 over the layer). After drifting,
+  sprites are resampled/stretched instead of redrawn: mean diff 0.1–0.3/255, crisp edges move by a
+  fraction of a pixel on < 1 % of the layer's bytes.
+- `tests/test_cumulus_sprites.py`: fidelity (just drawn, and after 20 s of wind), redrawn only on
+  change (none when still, < 20 % after a second of wind, all on a light change), clouds that leave
+  are forgotten, two sizes kept.
+
+### Measurements
+- Bench, cumulus layer: cover 30 % 90 → **10 ms**, cover 60 % 356 → **31 ms** a frame.
+- Real process, 40 s, desktop visible (the user showed it: with windows covering the desktop GNOME
+  draws nothing and every build reads ~0 %), same temporary config copy, both with PR #4:
+  day (low cloud 44 %) 15.8 → **8.4 %**; simulated dusk (low cloud 8 %) 13.7 → 13.3 % (few cumulus).
+- Remaining by day (profile, ~95 ms a frame): pasting large near clouds (~0.7 ms each) and
+  **`_draw_sun`: 38 ms every frame** (three large SCREEN-blended bloom layers). The sun is the next
+  candidate for a cached layer.
+- PR #5 merged (2026-12-12). The user watched it run: "a small lag in the way the clouds move, but
+  acceptable" (the cached clouds step once a second, stretched between redraws).
+
+---
+
+## Session 19 — The sun's bloom merged once (2026-12-12)
+
+**Why:** after #4 and #5, a profile of the real app by day showed `_draw_sun` as the next cost (38 ms
+under cProfile; **~17 ms a frame measured in the app without the profiler**): three large radial
+gradients (the widest 16× the sun's radius) blended with SCREEN, filled on every frame.
+
+### Change
+- New `gtk_ui/sun.py`: `draw_sun_bloom()` (the three layers, moved unchanged from `_draw_sun`) and
+  `SunBloom`. SCREEN is associative on premultiplied colours (c = a + b − a·b), so the layers are
+  merged once into one image and laid down with SCREEN: same result up to 8-bit rounding (max
+  2/255, also inside the veil group). The image is pasted on whole device pixels (fast path) and
+  redrawn with the sun's sub-pixel offset when that moves by `SUN_SUBPIXEL` (¼ px), or when its
+  colour (elevation, 400 steps over 0–20°) or size changes: about every 8 s.
+- `window.py`: `_draw_sun` delegates to `self._sun`.
+- `tests/test_sun.py`: fidelity at fractional positions, with and without the veil group; reuse on
+  whole-pixel moves; redraw on a sub-pixel step, a colour change, a size change.
+
+### Measurements
+- Bench (1920×1080): scale 0.7 7.9 → 2.5 ms; scale 1.0 15.9 → 5.3 ms.
+- Real process, desktop visible, day, 44 % low cloud, two runs each, both with #4 and #5: sun in the
+  app 16.6/17.3 → **6.7/6.3 ms**; CPU 8.3/8.4 % → **7.1/7.6 %**; a frame 80/83 → 68/74 ms.
+- What remains in a ~70 ms frame is mostly the cloud layer when it moves (pasting large near
+  cumulus) and the SCREEN paste itself (~6 ms in the app, inside the veil group).
+- PR #6 merged (2026-12-12).
+
+### Release 1.5.8 (beta)
+- Version 1.5.8 (PRs #4 idle frame pacing, #5 cumulus sprites, #6 sun bloom) in `caelum/__init__.py`,
+  `debian/changelog` (1.5.8-1) and the metainfo (screenshots pinned to `v1.5.8`, not re-rendered:
+  same look). Channels: GitHub Release, PPA (noble, resolute), Snap Store **beta**; stable waits for
+  the user's test.
+- Done (2026-12-12): GitHub Release v1.5.8 (4 assets checked back against SHA256SUMS); PPA 1.5.8-1
+  sent for noble and resolute; Snap Store **beta = revision 16** (1.5.8), stable still 1.5.7 (rev 15).
+- PPA 1.5.8-1 (2026-12-12): **built and published on noble and resolute** at the first try.
+- Snap Store (2026-12-12): after the user's test (the .deb 1.5.8-1 was installed), **revision 16
+  (1.5.8) promoted to stable**. 1.5.8 is now on every channel.
+
+### Merged into `windows` (2026-12-12): 1.5.6–1.5.8 performance work
+- `master` (1.5.8) merged into `windows`. Conflicts in `window.py` only, both between the 1.5.8
+  frame pacing and the Windows desktop canvas:
+  - `_tick`: behind the icons, a desktop frame is pushed when `pacing.frame_due()` says so (1/s idle,
+    10/s animating) **or** a repaint was asked for, still spaced by 3× the render time.
+  - Behind the icons the GTK window is hidden, so `self.da.queue_draw()` repainted nothing; the 10/s
+    loop used to catch every change. It is now wrapped (in `_setup_windows_desktop`) to set
+    `_frame_wanted`, so a click, a setting or new weather shows at the next tick (≤ 100 ms), not
+    after up to a second.
+  - `_on_draw` keeps both `_last_frame` (pacing) and the Windows frame counter.

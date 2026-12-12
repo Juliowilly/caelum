@@ -404,6 +404,36 @@ def _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base, top_col, dark_col, rng,
     side: 1 = seen from the side (near the horizon: flat dark base, sunlit cauliflower top),
     0 = seen from below (overhead: shaded grey underside, no base line or sunlit top).
     """
+    _cumulus_shadow(cr, W, H, cx, base_y, cw, a_base, dark_col)
+    # The cloud is built at full strength in its own group and laid down once at a_base,
+    # so overlapping puffs read as one solid shape instead of stacked translucent lobes
+    cr.save()
+    cr.rectangle(*cumulus_box(cx, base_y, cw, ch))
+    cr.clip()
+    cr.push_group()
+    _cumulus_body(cr, W, cx, base_y, cw, ch, top_col, dark_col, rng, anvil, side)
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(a_base)
+    cr.restore()
+
+
+def _cumulus_shadow(cr, W, H, cx, base_y, cw, a_base, dark_col):
+    """Ground shadow: a faint dark ellipse on the terrain under large nearby clouds."""
+    if base_y > 0.60 * H and cw > 0.10 * W:
+        rd, gd, bd = dark_col
+        _soft_puff(cr, cx, H * 0.73,
+                   cw * 0.50, H * 0.010,
+                   rd * 0.45, gd * 0.45, bd * 0.50,
+                   a_base * 0.20)
+
+
+def cumulus_box(cx, base_y, cw, ch):
+    """(x, y, width, height) that holds a cumulus drawn by _cumulus_body."""
+    return cx - cw * 1.7, base_y - ch * 2.2, cw * 3.4, ch * 3.4
+
+
+def _cumulus_body(cr, W, cx, base_y, cw, ch, top_col, dark_col, rng, anvil=False, side=1.0):
+    """The cumulus itself at full strength (the caller lays it down at the cloud's alpha)."""
     rd, gd, bd = dark_col
     # Body colour: sunlit white from the side, grey underside from below
     under = tuple(0.62 * d + 0.38 * t for t, d in zip(top_col, dark_col))
@@ -413,21 +443,7 @@ def _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base, top_col, dark_col, rng,
     shrink = 1.0 / math.sqrt(max(detail, 1.0))   # many smaller puffs on big clouds
     edge   = 0.012 * W                            # crisp outline, whatever the size
     spread = 0.80 if detail >= 0.4 else 0.45      # small clouds: one compact lump
-
-    # 1. Ground shadow — faint dark ellipse on terrain for large nearby clouds
-    if base_y > 0.60 * H and cw > 0.10 * W:
-        _soft_puff(cr, cx, H * 0.73,
-                   cw * 0.50, H * 0.010,
-                   rd * 0.45, gd * 0.45, bd * 0.50,
-                   a_base * 0.20)
-
-    # The cloud is built at full strength in its own group and laid down once at a_base,
-    # so overlapping puffs read as one solid shape instead of stacked translucent lobes
-    a_cloud, a_base = a_base, 1.0
-    cr.save()
-    cr.rectangle(cx - cw * 1.7, base_y - ch * 2.2, cw * 3.4, ch * 3.4)
-    cr.clip()
-    cr.push_group()
+    a_base = 1.0
 
     # 2. Flat dark base — wide, horizontally compressed (the cloud's LCL line), side view only
     if side > 0.05:
@@ -476,9 +492,108 @@ def _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base, top_col, dark_col, rng,
         _soft_puff(cr, cx, anvil_y - ch * 0.06, cw * 1.35, ch * 0.10,
                    rd * 0.65, gd * 0.65, bd * 0.72, a_base * 0.45)
 
-    cr.pop_group_to_source()
-    cr.paint_with_alpha(a_cloud)
-    cr.restore()
+
+
+# ─── Cumulus sprites ─────────────────────────────────────────────────────────
+# Each cumulus is ~10 soft puffs: with 100+ clouds in a scattered sky, redrawing them took
+# 150–375 ms a frame at 1920×1080. A cloud keeps its shape (seeded) and drifts slowly in
+# perspective, so each is drawn once into its own image and pasted, stretched to its current
+# size, until its size has changed by CUMULUS_RESIZE or its colours or viewing angle change.
+
+CUMULUS_RESIZE = 0.03   # relative size change before a cloud is redrawn (a soft shape: invisible)
+
+
+class CumulusSprites:
+    """Per-cloud images for draw_cumulus, keyed by the cloud's index. Two screen sizes are
+    kept, so the wallpaper export (another size) doesn't throw away the screen's clouds."""
+
+    def __init__(self):
+        self._sizes = {}     # W → {index → (key, surface, cw, ch, res, fx, fy)}
+        self._banks = {}     # W → (key, surface, y)
+        self._sprites = {}
+        self._seen = set()
+
+    def begin(self, W):
+        if W not in self._sizes and len(self._sizes) >= 2:
+            self._sizes.pop(next(iter(self._sizes)))
+        self._sprites = self._sizes.setdefault(W, {})
+        self._seen = set()
+
+    def end(self):
+        """Forget clouds that were not drawn this time (they drifted away or the cover fell)."""
+        for i in list(self._sprites):
+            if i not in self._seen:
+                del self._sprites[i]
+
+    def __len__(self):
+        return sum(len(d) for d in self._sizes.values())
+
+    def bank(self, cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg):
+        """The distant bank, cached: it only changes with the cover, colours and view."""
+        res = math.hypot(*cr.user_to_device_distance(1.0, 0.0))
+        key = (H, round(res, 3), coverage, round(a_base, 4), round(get_facing(), 1),
+               tuple(round(c * 255) for c in top_col + dark_col))
+        cached = self._banks.get(W)
+        if cached is None or cached[0] != key:
+            # The bank lies within a few degrees of the horizon (see _distant_bank)
+            el_max = math.degrees(math.atan2(LOW_BASE_KM, LOW_NEAR_KM))
+            y0 = math.floor((H * 0.72 - (el_max * 0.8 + 3.0) * py_deg) * res) / res   # pixel grid
+            y1 = H * 0.72 + 2.0 * py_deg
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, math.ceil(W * res)),
+                                      max(1, math.ceil((y1 - y0) * res)))
+            ctx = cairo.Context(surf)
+            ctx.scale(res, res)
+            ctx.translate(0, -y0)
+            _distant_bank(ctx, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg)
+            if W not in self._banks and len(self._banks) >= 2:
+                self._banks.pop(next(iter(self._banks)))
+            self._banks[W] = cached = (key, surf, y0)
+        _, surf, y0 = cached
+        cr.save()
+        cr.translate(0, y0)
+        cr.scale(1 / res, 1 / res)
+        cr.set_source_surface(surf, 0, 0)
+        cr.paint()
+        cr.restore()
+
+    def draw(self, cr, W, i, cx, base_y, cw, ch, a, top_col, dark_col, anvil, side):
+        self._seen.add(i)
+        res = math.hypot(*cr.user_to_device_distance(1.0, 0.0))   # device px per user unit
+        key = (W, round(res, 3), anvil, round(side * 50),
+               tuple(round(c * 255) for c in top_col + dark_col))
+        cached = self._sprites.get(i)
+        if (cached is None or cached[0] != key
+                or abs(cw / cached[2] - 1.0) > CUMULUS_RESIZE
+                or abs(ch / cached[3] - 1.0) > CUMULUS_RESIZE):
+            # Recorded first, so the image holds only the cloud's ink, not its whole clip box
+            box = cumulus_box(cx, base_y, cw, ch)
+            rec = cairo.RecordingSurface(cairo.Content.COLOR_ALPHA, cairo.Rectangle(*box))
+            _cumulus_body(cairo.Context(rec), W, cx, base_y, cw, ch, top_col, dark_col,
+                          random.Random(f'lowc:{i}:shape'), anvil, side)
+            ix, iy, iw, ih = rec.ink_extents()
+            x0, y0 = max(ix, box[0]), max(iy, box[1])              # the box is the old clip
+            x1, y1 = min(ix + iw, box[0] + box[2]), min(iy + ih, box[1] + box[3])
+            # On the device pixel grid, so a cloud that hasn't moved is pasted pixel for pixel
+            dx, dy = cr.user_to_device(x0, y0)
+            x0, y0 = cr.device_to_user(math.floor(dx), math.floor(dy))
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, math.ceil((x1 - x0) * res)),
+                                      max(1, math.ceil((y1 - y0) * res)))
+            ctx = cairo.Context(surf)
+            ctx.scale(res, res)
+            ctx.translate(-x0, -y0)
+            ctx.set_source_surface(rec, 0, 0)
+            ctx.paint()
+            # where the image sits, relative to the cloud's base centre, in cloud sizes
+            self._sprites[i] = cached = (key, surf, cw, ch, res, (x0 - cx) / cw, (y0 - base_y) / ch)
+        _, surf, cw0, ch0, res0, fx, fy = cached
+        cr.save()
+        cr.translate(cx + fx * cw, base_y + fy * ch)
+        cr.scale(cw / cw0 / res0, ch / ch0 / res0)
+        cr.set_source_surface(surf, 0, 0)
+        cr.get_source().set_filter(cairo.Filter.BILINEAR)
+        cr.paint_with_alpha(a)
+        cr.restore()
+
 
 def _distant_bank(cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg):
     """
@@ -506,11 +621,12 @@ def _distant_bank(cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg)
         _soft_puff(cr, cx, cy, cw, ch, *col, a)
         _soft_puff(cr, cx, cy + ch * 0.45, cw * 1.05, ch * 0.30, *dark_col, a * 0.6)
 
-def draw_cumulus(cr, W, H, coverage, top_col, dark_col, wmo=0, offset=(0.0, 0.0)):
+def draw_cumulus(cr, W, H, coverage, top_col, dark_col, wmo=0, offset=(0.0, 0.0), sprites=None):
     """
     Low cumulus on a flat layer LOW_BASE_KM up, drawn in perspective: crisp flat base,
     cauliflower puff tower, specular highlight. Cumulonimbus anvil for thunderstorm WMO
     codes (≥95). offset (km east, km north) is how far the wind has carried the layer.
+    sprites: a CumulusSprites, to paste cached clouds instead of drawing each one again.
     """
     if coverage < 5:
         return
@@ -521,8 +637,13 @@ def draw_cumulus(cr, W, H, coverage, top_col, dark_col, wmo=0, offset=(0.0, 0.0)
     facing = get_facing()
     h      = LOW_BASE_KM
 
-    _distant_bank(cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg)
+    if sprites is None:
+        _distant_bank(cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg)
+    else:
+        sprites.bank(cr, W, H, coverage, top_col, dark_col, a_base, px_deg, py_deg)
 
+    if sprites is not None:
+        sprites.begin(W)
     for x, y, size, thick, i in low_clouds(coverage, offset):
         d       = math.hypot(x, y)
         _el, az = plane_to_sky(x, y, h)
@@ -544,7 +665,14 @@ def draw_cumulus(cr, W, H, coverage, top_col, dark_col, wmo=0, offset=(0.0, 0.0)
         ch      = extent / 1.75
         base_y  = H * 0.72 - lo * py_deg - 0.55 * ch
         haze    = 1.0 - 0.55 * _clamp((d - 4.0) / 8.0, 0.0, 1.0)   # distant ones fade into haze
-        rng     = random.Random(f'lowc:{i}:shape')
         side    = _clamp(1.0 - (0.5 * (lo + hi) - 12.0) / 30.0, 0.0, 1.0)   # 12° → 42°
-        _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base * haze, top_col, dark_col, rng,
-                       anvil=is_cb and size > 2.5, side=side)
+        anvil   = is_cb and size > 2.5
+        if sprites is None:
+            _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base * haze, top_col, dark_col,
+                           random.Random(f'lowc:{i}:shape'), anvil=anvil, side=side)
+        else:
+            _cumulus_shadow(cr, W, H, cx, base_y, cw, a_base * haze, dark_col)
+            sprites.draw(cr, W, i, cx, base_y, cw, ch, a_base * haze, top_col, dark_col,
+                         anvil, side)
+    if sprites is not None:
+        sprites.end()

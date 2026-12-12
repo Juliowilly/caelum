@@ -36,10 +36,11 @@ from ..core.weather import (
 from ..core import observed, snapstore
 from ..core.net import coord, get_json
 from .clouds import (
-    MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
+    CumulusSprites, MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
     draw_mid_sheet,
 )
-from . import sandbox
+from . import pacing, sandbox
+from .sun import SunBloom
 from .landscape import Landscape
 from . import precip as wx
 from .settings import SettingsDialog
@@ -101,12 +102,16 @@ class SkyTracker(Gtk.Window):
         self._astro_cache_t      = 0.0    # time.monotonic() of last astro recalc
         self._milky_way          = MilkyWayLayer()
         self._twilight           = TwilightGlowLayer()
+        self._cumulus            = CumulusSprites()
+        self._sun                = SunBloom()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
         self._cmp_r   = 46
         self._insets  = (0, 0, 0, 0)   # screen edges under the Windows taskbar: left, top, right, bottom
         self._moonrise = self._moonset = None
         self._meteors  = []
+        self._meteor_t = None   # time.time() of the last shooting-star draw (spawn rate per second)
+        self._last_frame = None # time.time() of the last repaint (frame pacing)
         self._storm    = wx.Storm()
         self._update   = None    # version of a newer snap revision installed while running
         self._waiting  = None    # version of a newer snap waiting in the store (installs on close)
@@ -126,7 +131,7 @@ class SkyTracker(Gtk.Window):
         self._refresh_day()
         self._fetch_weather_async()
         self._fetch_city_name()
-        GLib.timeout_add(100,              self._tick)
+        GLib.timeout_add(pacing.TICK_MS,   self._tick)
         GLib.timeout_add_seconds(5,        self._watch_weather)
         GLib.timeout_add_seconds(60,       self._check_update)
         if sandbox.snap_identity():
@@ -239,6 +244,9 @@ class SkyTracker(Gtk.Window):
         return True
 
     def _apply_heading(self, hdg):
+        # The sky is no longer repainted 10 times a second when idle: repaint when the view turns
+        if self._hw_heading is None or abs((hdg - self._hw_heading + 180) % 360 - 180) >= 0.1:
+            self.da.queue_draw()
         self._hw_heading = hdg
         return False
 
@@ -311,6 +319,14 @@ class SkyTracker(Gtk.Window):
         self._frames = 0
         self._render_s  = 0.0    # time spent rendering for the desktop canvas
         self._next_push = 0.0    # monotonic time the next desktop frame is due
+        # Behind the icons the GTK window is hidden, so queue_draw() repaints nothing: note the
+        # request (a click, a setting, new weather) and the next tick pushes a desktop frame
+        self._frame_wanted = False
+        gtk_queue_draw = self.da.queue_draw
+        def queue_draw():
+            self._frame_wanted = True
+            gtk_queue_draw()
+        self.da.queue_draw = queue_draw
         GLib.timeout_add_seconds(10, self._log_frames)
         # GTK paints at the size it asked for: ask for the whole screen before the first show
         self.set_default_size(*win32.primary_size())
@@ -360,6 +376,7 @@ class SkyTracker(Gtk.Window):
         render (a big screen, a slow PC) spaces out the next ones, so rendering never takes more
         than a third of the main thread's time: Settings and the clicks stay responsive."""
         t0 = time.monotonic()
+        self._frame_wanted = False
         W, H = self._canvas.size
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
         self._canvas_size = (W, H)
@@ -401,7 +418,8 @@ class SkyTracker(Gtk.Window):
             self._behind_icons = False
 
     def _log_frames(self):
-        """For bug reports: whether the sky still repaints (it should, ~10 frames a second)."""
+        """For bug reports: whether the sky still repaints (~1 frame a second when idle, ~10 while
+        something animates; see pacing.py)."""
         avg = f', {1000 * self._render_s / self._frames:.0f} ms each' if self._render_s else ''
         print(f'Caelum: {self._frames} frames drawn in 10 s{avg}', file=sys.stderr, flush=True)
         self._frames, self._render_s = 0, 0.0
@@ -473,12 +491,23 @@ class SkyTracker(Gtk.Window):
     def _tick(self):
         if datetime.date.today() != self._last_date:
             self._refresh_day()
+        due = pacing.frame_due(time.time(), self._last_frame, self._animating())
         if self._win32 and self._behind_icons:
-            if time.monotonic() >= self._next_push:
+            # Frames for the desktop canvas: when one is due (or was asked for), and spaced by
+            # the render time (see _push_desktop_frame)
+            if (due or self._frame_wanted) and time.monotonic() >= self._next_push:
                 self._push_desktop_frame()
-        else:
+        elif due:
             self.da.queue_draw()
         return True
+
+    def _animating(self):
+        """Does something on screen move faster than once a second? (see pacing.py)"""
+        if not self.cfg.get('app_enabled', True):
+            return False
+        return (self._clouds.get('precip', 0.0) > 0   # rain/snow particles, lightning
+                or bool(self._meteors)                 # a shooting star in flight
+                or self._exploring())                  # hover labels follow the mouse
 
     # ── Weather ──────────────────────────────────────────────────────────────
 
@@ -827,6 +856,7 @@ class SkyTracker(Gtk.Window):
     # ── Draw dispatch ────────────────────────────────────────────────────────
 
     def _on_draw(self, _w, cr):
+        self._last_frame = time.time()
         if self._win32:
             self._frames += 1
         cfg   = self.cfg
@@ -844,7 +874,7 @@ class SkyTracker(Gtk.Window):
         clean  = cfg.get('clean_mode', False)
 
         t_now = time.monotonic()
-        if self._astro_cache is None or t_now - self._astro_cache_t >= 1.0:
+        if self._astro_cache is None or t_now - self._astro_cache_t >= 0.9:   # idle frames: ~1 s
             sun_el, sun_az = solar_position(lat, lon, utc)
             m_el,   m_az   = moon_position(lat, lon, utc)
             phase,  age    = moon_phase_age(utc)
@@ -1509,7 +1539,7 @@ class SkyTracker(Gtk.Window):
         direction, moves clouds across the view.
         """
         now = time.monotonic()
-        dt  = _clamp(now - self._drift_t, 0.0, 1.0)   # no jump after suspend
+        dt  = _clamp(now - self._drift_t, 0.0, 2.0)   # idle frames ~1 s apart; no jump after suspend
         self._drift_t = now
         wind_spd = max(clouds.get('wind_speed', 0.0), 1.5)   # winds aloft are rarely calm
         wind_to  = (clouds.get('wind_dir', 0.0) + 180.0) % 360.0
@@ -1542,7 +1572,7 @@ class SkyTracker(Gtk.Window):
         motion = (tuple(drift.values()), offset)
         now    = time.monotonic()
         if self._cloud_key is None or scene != self._cloud_key[0] or (
-                motion != self._cloud_key[1] and now - self._cloud_t >= 1.0):
+                motion != self._cloud_key[1] and now - self._cloud_t >= 0.9):   # idle frames: ~1 s
             surf = cr.get_target().create_similar(cairo.Content.COLOR_ALPHA, W // 2, H // 2)
             ctx  = cairo.Context(surf)
             ctx.scale(0.5, 0.5)
@@ -1594,7 +1624,8 @@ class SkyTracker(Gtk.Window):
         # from under a ceiling) fade into it as it closes
         draw_deck(cr, W, H, deck, top_col, dark_col, drift=drift['low'])
         self._draw_faded(cr, 1.0 - deck ** 2, draw_cumulus,
-                         W, H, low_cov, top_col, dark_col, wmo=wmo, offset=offset)
+                         W, H, low_cov, top_col, dark_col, wmo=wmo, offset=offset,
+                         sprites=self._cumulus)
 
         # Celestial body glow: illuminates clouds around sun/moon position
         if pos:
@@ -1831,9 +1862,12 @@ class SkyTracker(Gtk.Window):
     # ── Shooting stars ───────────────────────────────────────────────────────
 
     def _maybe_spawn_meteor(self, W, H):
-        if random.random() > 0.006:
-            return
+        # About one every 17 s (0.06/s, the old 0.6 % a frame at 10 frames/s), whatever the frame rate
         now = time.time()
+        dt  = 0.1 if self._meteor_t is None else now - self._meteor_t
+        self._meteor_t = now
+        if random.random() > pacing.spawn_chance(0.06, dt):
+            return
         rng = random.Random(int(now * 1000))
         sx  = rng.uniform(0.05 * W, 0.92 * W)
         sy  = rng.uniform(0.03 * H, 0.42 * H)
@@ -1875,47 +1909,9 @@ class SkyTracker(Gtk.Window):
     # ── Sun ──────────────────────────────────────────────────────────────────
 
     def _draw_sun(self, cr, x, y, el, scale):
-        # Real naked-eye sun: no visible disc, just a blinding bloom of light.
-        # Three nested SCREEN-blended layers create the overexposed appearance.
-        r = 16 * scale
-        t = _clamp(el / 20.0, 0.0, 1.0)   # 0=horizon, 1=high sun
-
-        cr.save()
-        cr.set_operator(cairo.Operator.SCREEN)
-
-        # Layer 1 — wide atmospheric diffusion (brightens a large sky area)
-        wr = r * 16
-        w = cairo.RadialGradient(x, y, 0, x, y, wr)
-        w.add_color_stop_rgba(0.00, 1.0, 0.80 + 0.18*t, 0.30 + 0.55*t, 0.50)
-        w.add_color_stop_rgba(0.18, 1.0, 0.65 + 0.15*t, 0.18 + 0.25*t, 0.18)
-        w.add_color_stop_rgba(0.45, 1.0, 0.50,           0.10,           0.05)
-        w.add_color_stop_rgba(1.00, 0.0, 0.0,            0.0,            0.00)
-        cr.arc(x, y, wr, 0, 2 * math.pi)
-        cr.set_source(w)
-        cr.fill()
-
-        # Layer 2 — bright bloom (main visible glare)
-        br = r * 5
-        b = cairo.RadialGradient(x, y, 0, x, y, br)
-        b.add_color_stop_rgba(0.00, 1.0, 1.0,            0.88 + 0.12*t, 0.92)
-        b.add_color_stop_rgba(0.25, 1.0, 0.90 + 0.10*t, 0.55 + 0.35*t, 0.75)
-        b.add_color_stop_rgba(0.65, 1.0, 0.70,           0.28,           0.28)
-        b.add_color_stop_rgba(1.00, 0.0, 0.0,            0.0,            0.00)
-        cr.arc(x, y, br, 0, 2 * math.pi)
-        cr.set_source(b)
-        cr.fill()
-
-        # Layer 3 — overexposed white-hot core (pure white, fully blown out)
-        cr_r = r * 1.2
-        c = cairo.RadialGradient(x, y, 0, x, y, cr_r)
-        c.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 1.00)
-        c.add_color_stop_rgba(0.50, 1.0, 1.0, 0.95, 0.90)
-        c.add_color_stop_rgba(1.00, 1.0, 0.90, 0.60, 0.00)
-        cr.arc(x, y, cr_r, 0, 2 * math.pi)
-        cr.set_source(c)
-        cr.fill()
-
-        cr.restore()
+        # Real naked-eye sun: no visible disc, just a blinding bloom of light (see sun.py),
+        # merged once into an image and laid down with SCREEN
+        self._sun.paint(cr, x, y, el, scale)
 
     # ── Moon ─────────────────────────────────────────────────────────────────
 
