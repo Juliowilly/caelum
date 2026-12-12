@@ -1836,3 +1836,9 @@ so the sun was ~−3° and setting. One run each.
 - Version 1.5.9 (PR #7, cloud strips and body glow) in `caelum/__init__.py`, `debian/changelog`
   (1.5.9-1) and the metainfo (screenshots pinned to `v1.5.9`, not re-rendered: same look). Channels:
   GitHub Release, PPA (noble, resolute), Snap Store **beta**; stable waits for the user's test.
+- Done (2026-12-12): GitHub Release v1.5.9 (4 assets checked back against SHA256SUMS); PPA 1.5.9-1
+  sent for noble and resolute (accepted, builds queued); Snap Store **beta = revision 17** (1.5.9),
+  stable still 1.5.8 (rev 16).
+- The tag's "Linux packages" run failed once in the flatpak job (runner: "Invalid cross-device link"
+  updating the GNOME SDK, then a segfault in xvfb-run); the same commit built on master. Re-running
+  the failed job passed.
