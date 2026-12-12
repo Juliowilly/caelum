@@ -39,6 +39,7 @@ from .clouds import (
     draw_mid_sheet,
 )
 from . import pacing, sandbox
+from .sun import SunBloom
 from .landscape import Landscape
 from . import precip as wx
 from .settings import SettingsDialog
@@ -100,6 +101,7 @@ class SkyTracker(Gtk.Window):
         self._milky_way          = MilkyWayLayer()
         self._twilight           = TwilightGlowLayer()
         self._cumulus            = CumulusSprites()
+        self._sun                = SunBloom()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
         self._cmp_r   = 46
@@ -1705,47 +1707,9 @@ class SkyTracker(Gtk.Window):
     # ── Sun ──────────────────────────────────────────────────────────────────
 
     def _draw_sun(self, cr, x, y, el, scale):
-        # Real naked-eye sun: no visible disc, just a blinding bloom of light.
-        # Three nested SCREEN-blended layers create the overexposed appearance.
-        r = 16 * scale
-        t = _clamp(el / 20.0, 0.0, 1.0)   # 0=horizon, 1=high sun
-
-        cr.save()
-        cr.set_operator(cairo.Operator.SCREEN)
-
-        # Layer 1 — wide atmospheric diffusion (brightens a large sky area)
-        wr = r * 16
-        w = cairo.RadialGradient(x, y, 0, x, y, wr)
-        w.add_color_stop_rgba(0.00, 1.0, 0.80 + 0.18*t, 0.30 + 0.55*t, 0.50)
-        w.add_color_stop_rgba(0.18, 1.0, 0.65 + 0.15*t, 0.18 + 0.25*t, 0.18)
-        w.add_color_stop_rgba(0.45, 1.0, 0.50,           0.10,           0.05)
-        w.add_color_stop_rgba(1.00, 0.0, 0.0,            0.0,            0.00)
-        cr.arc(x, y, wr, 0, 2 * math.pi)
-        cr.set_source(w)
-        cr.fill()
-
-        # Layer 2 — bright bloom (main visible glare)
-        br = r * 5
-        b = cairo.RadialGradient(x, y, 0, x, y, br)
-        b.add_color_stop_rgba(0.00, 1.0, 1.0,            0.88 + 0.12*t, 0.92)
-        b.add_color_stop_rgba(0.25, 1.0, 0.90 + 0.10*t, 0.55 + 0.35*t, 0.75)
-        b.add_color_stop_rgba(0.65, 1.0, 0.70,           0.28,           0.28)
-        b.add_color_stop_rgba(1.00, 0.0, 0.0,            0.0,            0.00)
-        cr.arc(x, y, br, 0, 2 * math.pi)
-        cr.set_source(b)
-        cr.fill()
-
-        # Layer 3 — overexposed white-hot core (pure white, fully blown out)
-        cr_r = r * 1.2
-        c = cairo.RadialGradient(x, y, 0, x, y, cr_r)
-        c.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 1.00)
-        c.add_color_stop_rgba(0.50, 1.0, 1.0, 0.95, 0.90)
-        c.add_color_stop_rgba(1.00, 1.0, 0.90, 0.60, 0.00)
-        cr.arc(x, y, cr_r, 0, 2 * math.pi)
-        cr.set_source(c)
-        cr.fill()
-
-        cr.restore()
+        # Real naked-eye sun: no visible disc, just a blinding bloom of light (see sun.py),
+        # merged once into an image and laid down with SCREEN
+        self._sun.paint(cr, x, y, el, scale)
 
     # ── Moon ─────────────────────────────────────────────────────────────────
 
