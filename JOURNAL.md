@@ -1951,3 +1951,7 @@ gradients (the widest 16× the sun's radius) blended with SCREEN, filled on ever
     `_frame_wanted`, so a click, a setting or new weather shows at the next tick (≤ 100 ms), not
     after up to a second.
   - `_on_draw` keeps both `_last_frame` (pacing) and the Windows frame counter.
+- Windows CI on the merge (`09463c4`, run 48962805820): **passed**. 115 tests; behind the icons the
+  sky covers 97 % of the desktop (click-through off: 99 %); compass, gear and Settings clicks work;
+  Progman and the taskbar keep answering. Frame log: 10–12 frames per 10 s when idle (15 with the
+  clicks) at 78–90 ms each, i.e. ~10 % of the main thread, against ~3.5 frames/s (~30 %) before.
