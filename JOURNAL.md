@@ -1723,3 +1723,31 @@ perspective, so a layer-wide scroll wouldn't do; each cloud is cached instead.
 - Remaining by day (profile, ~95 ms a frame): pasting large near clouds (~0.7 ms each) and
   **`_draw_sun`: 38 ms every frame** (three large SCREEN-blended bloom layers). The sun is the next
   candidate for a cached layer.
+- PR #5 merged (2026-12-12). The user watched it run: "a small lag in the way the clouds move, but
+  acceptable" (the cached clouds step once a second, stretched between redraws).
+
+---
+
+## Session 19 — The sun's bloom merged once (2026-12-12)
+
+**Why:** after #4 and #5, a profile of the real app by day showed `_draw_sun` as the next cost (38 ms
+under cProfile; **~17 ms a frame measured in the app without the profiler**): three large radial
+gradients (the widest 16× the sun's radius) blended with SCREEN, filled on every frame.
+
+### Change
+- New `gtk_ui/sun.py`: `draw_sun_bloom()` (the three layers, moved unchanged from `_draw_sun`) and
+  `SunBloom`. SCREEN is associative on premultiplied colours (c = a + b − a·b), so the layers are
+  merged once into one image and laid down with SCREEN: same result up to 8-bit rounding (max
+  2/255, also inside the veil group). The image is pasted on whole device pixels (fast path) and
+  redrawn with the sun's sub-pixel offset when that moves by `SUN_SUBPIXEL` (¼ px), or when its
+  colour (elevation, 400 steps over 0–20°) or size changes: about every 8 s.
+- `window.py`: `_draw_sun` delegates to `self._sun`.
+- `tests/test_sun.py`: fidelity at fractional positions, with and without the veil group; reuse on
+  whole-pixel moves; redraw on a sub-pixel step, a colour change, a size change.
+
+### Measurements
+- Bench (1920×1080): scale 0.7 7.9 → 2.5 ms; scale 1.0 15.9 → 5.3 ms.
+- Real process, desktop visible, day, 44 % low cloud, two runs each, both with #4 and #5: sun in the
+  app 16.6/17.3 → **6.7/6.3 ms**; CPU 8.3/8.4 % → **7.1/7.6 %**; a frame 80/83 → 68/74 ms.
+- What remains in a ~70 ms frame is mostly the cloud layer when it moves (pasting large near
+  cumulus) and the SCREEN paste itself (~6 ms in the app, inside the veil group).
