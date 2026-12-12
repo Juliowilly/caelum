@@ -1813,4 +1813,20 @@ only runs made back to back.)
 - What remains of a cloudy frame: cumulus sprites (~6–10 ms when the layer is redrawn) and painting
   the half-res layer at full size (~6 ms every frame, bilinear; FAST/PAD filters were not cheaper
   enough to be worth a visual change).
-- Real process: pending (needs the desktop visible, see below).
+
+### Real process (desktop visible, 20 s warm-up then 40 s, master and branch alternately)
+Source runs with temporary XDG dirs holding a copy of the user's config; cover forced on each
+weather update for the "cloudy" and "clear" rows; dusk = the same copy with only the longitude moved
+so the sun was ~−3° and setting. One run each.
+| | master | branch | RSS master → branch |
+|---|---|---|---|
+| day, live weather (low 44 %) | 5.6 % | **4.4 %** | 122 → 126 MB |
+| day, cloudy (low 44 / mid 35 / high 40 %) | 5.6 % | **5.6 %** | 129 → 139 MB |
+| clear sky (control, path unchanged) | 2.6 % | 2.5 % | 109 → 109 MB |
+| simulated dusk, cloudy | 9.1 % | **8.1 %** | 147 → 167 MB |
+- The gain on the real process is small: about one point of a core by day with the live weather and
+  at dusk, none measurable with all three layers. The bench's ~8 ms a frame at ~1 frame/s is under
+  1 % of a core, near the run-to-run noise; most of what Caelum costs now is outside the cloud
+  redraw (the whole-window paint and compositing, and the cumulus). Memory: +4 to +20 MB.
+- A first series was spoiled: two runs read 0.7 % and 0.2 % (the desktop got covered for a while);
+  those two pairs were measured again. Check with the installed instance before and after a series.
