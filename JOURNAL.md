@@ -1831,3 +1831,8 @@ so the sun was ~−3° and setting. One run each.
 - A first series was spoiled: two runs read 0.7 % and 0.2 % (the desktop got covered for a while);
   those two pairs were measured again. Check with the installed instance before and after a series.
 - PR #7 merged (2026-12-12) at the user's request, knowing the gain is small. Not released yet.
+
+### Release 1.5.9
+- Version 1.5.9 (PR #7, cloud strips and body glow) in `caelum/__init__.py`, `debian/changelog`
+  (1.5.9-1) and the metainfo (screenshots pinned to `v1.5.9`, not re-rendered: same look). Channels:
+  GitHub Release, PPA (noble, resolute), Snap Store **beta**; stable waits for the user's test.
