@@ -1763,3 +1763,54 @@ gradients (the widest 16× the sun's radius) blended with SCREEN, filled on ever
 - PPA 1.5.8-1 (2026-12-12): **built and published on noble and resolute** at the first try.
 - Snap Store (2026-12-12): after the user's test (the .deb 1.5.8-1 was installed), **revision 16
   (1.5.8) promoted to stable**. 1.5.8 is now on every channel.
+
+---
+
+## Session 20 — Cloud strips and the sun/moon glow drawn once (2026-12-12)
+
+**Asked (through the cleanup session):** stop redrawing the cloud layer in full on every idle frame;
+cache the layers and only move them with the wind; same look, rain/snow/lightning/twilight/night
+unchanged.
+
+**What was left to cache.** Since #5 the cumulus are sprites and the deck a sliding texture, but each
+second (as soon as the drift moved) `_render_clouds` still drew cirrus and altocumulus puff by puff
+and filled the sun/moon glow, a radial gradient 0.84 W across over the whole layer. Bench of the real
+`_on_draw` at 1920×1080 (offscreen, fake clock at 1 frame/s, master and this branch run alternately):
+one cloud-layer redraw was 26–34 ms by day, of which the glow ~12 ms, cumulus ~10, altocumulus ~2.6,
+cirrus ~1.5. (A first bench under load read 5× higher for everything, clear sky included: compare
+only runs made back to back.)
+
+### Change
+- `gtk_ui/clouds.py`: `CloudStrip`. Cirrus and altocumulus are fixed pools on the wrap-around strip
+  (STRIP = 4 screens) that the wind only scrolls, so the whole strip is drawn once (`_wrapped`: each
+  cloud at its strip position plus a copy across the strip's ends) into an image cut to its rows
+  with ink, and pasted at `-drift` (two pastes cover the wrap). The window already snaps the drift
+  to the layer's half-res pixels, so the paste lands pixel for pixel. Redrawn only when the cover
+  changes or a colour by 1/255 (sun above 20°: never; 5–20°: every few minutes; golden hour and
+  twilight: ~every 15–20 s, as with the cumulus).
+  `draw_cirrus`/`draw_altocumulus` take `strip=` and `alpha=` (the fade they had through
+  `_draw_faded`; the altocumulus band near the sun is still drawn directly, in the same group).
+  Without `strip` they draw as before. `_cirrus_cloud` split out of `draw_cirrus`.
+- `BodyGlow` (+ `body_glow`, `draw_body_glow`, moved from `window.py`): the glow is drawn once per
+  light (moon, golden hour, day) and size into an image centred on a pixel and pasted at the body's
+  nearest pixel. Two sizes kept by both classes (wallpaper export). Memory ~10 MB at 1920×1080.
+- `window.py`: one `CloudStrip` per layer (high, mid) and a `BodyGlow`.
+- Not changed: when the layer is redrawn (scene change, or drift once a second), the deck, mid sheet,
+  cumulus, rain/snow, lightning, twilight and night paths.
+- Fidelity: a pasted strip equals the direct drawing within 2/255 (also faded, and across the
+  strip's seam); the glow within 1/255 anywhere on (or partly off) the screen. Nothing jumps when a
+  strip is redrawn: it is redrawn with the colours the direct drawing would use at that moment.
+- `tests/test_cloud_strips.py`: fidelity at several drifts and fades, no seam over 40 steps across
+  the strip's end, redrawn only on a cover or colour change (not on wind, fade or < 1/255), nothing
+  drawn or kept without cover, two sizes; glow fidelity and redraw only on a change of light.
+
+### Measurements (bench, 1920×1080, 40 frames at 1 frame/s, two runs each, master → branch)
+| | cloud-layer redraw | whole frame |
+|---|---|---|
+| day, live weather (low 44 %) | 34 / 26 → **17 / 11 ms** | 44 / 36 → **30 / 26 ms** |
+| day, low 44 / mid 35 / high 40 % | 28 / 31 → **16 / 18 ms** | 39 / 39 → **33 / 34 ms** |
+| simulated dusk (sun −3.4°), 30/30/40 % | 24 / 24 → **10 / 12 ms** | 40 / 41 → **31 / 33 ms** |
+- What remains of a cloudy frame: cumulus sprites (~6–10 ms when the layer is redrawn) and painting
+  the half-res layer at full size (~6 ms every frame, bilinear; FAST/PAD filters were not cheaper
+  enough to be worth a visual change).
+- Real process: pending (needs the desktop visible, see below).

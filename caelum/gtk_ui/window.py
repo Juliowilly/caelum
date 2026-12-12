@@ -35,7 +35,7 @@ from ..core.weather import (
 from ..core import observed, snapstore
 from ..core.net import coord, get_json
 from .clouds import (
-    CumulusSprites, MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
+    BodyGlow, CloudStrip, CumulusSprites, MilkyWayLayer, TwilightGlowLayer, _soft_puff, draw_altocumulus, draw_cirrus, draw_cumulus, draw_deck,
     draw_mid_sheet,
 )
 from . import pacing, sandbox
@@ -101,6 +101,8 @@ class SkyTracker(Gtk.Window):
         self._milky_way          = MilkyWayLayer()
         self._twilight           = TwilightGlowLayer()
         self._cumulus            = CumulusSprites()
+        self._strips             = {'high': CloudStrip(), 'mid': CloudStrip()}
+        self._body_glow          = BodyGlow()
         self._sun                = SunBloom()
         self._cmp_cx  = 62
         self._cmp_cy  = 95
@@ -1413,10 +1415,12 @@ class SkyTracker(Gtk.Window):
         deck = overcast_deck(clouds)
         sheet = mid_sheet(clouds)
         above = 1.0 - deck   # layers above the deck vanish as it closes
-        self._draw_faded(cr, above, draw_cirrus, W, H, high_cov, cir_col, drift=drift['high'])
+        # Cirrus and altocumulus are pasted from their whole strips (see CloudStrip)
+        draw_cirrus(cr, W, H, high_cov, cir_col, drift=drift['high'],
+                    strip=self._strips['high'], alpha=above)
         # As a layer closes into a sheet, its separate clouds merge into it
-        self._draw_faded(cr, above * (1.0 - 0.85 * sheet), draw_altocumulus,
-                         W, H, mid_cov, top_col, drift=drift['mid'], body=body)
+        draw_altocumulus(cr, W, H, mid_cov, top_col, drift=drift['mid'], body=body,
+                         strip=self._strips['mid'], alpha=above * (1.0 - 0.85 * sheet))
         draw_mid_sheet(cr, W, H, sheet * max(above, 0.3), top_col, dark_col)
         # The deck hides what is above it; puffs (white, sunlit tops that can't be seen
         # from under a ceiling) fade into it as it closes
@@ -1431,34 +1435,10 @@ class SkyTracker(Gtk.Window):
 
     def _draw_body_glow_on_clouds(self, cr, W, H, pos, sun_el):
         """
-        Radial light gradient from the sun or moon that brightens nearby clouds.
-        At night this is cool silver-white (moonlight, no pollution).
-        At sunrise/sunset it's warm gold.
+        Radial light gradient from the sun or moon that brightens nearby clouds: cool silver
+        moonlight at night, warm gold at sunrise/sunset, white-blue by day (see BodyGlow).
         """
-        bx, by = pos
-        radius = W * 0.42   # glow spreads wide across the sky
-
-        if sun_el < -0.83:  # moon is the source — natural silver
-            col_inner = (0.92, 0.90, 0.82)
-            col_mid   = (0.76, 0.74, 0.66)
-            a_inner, a_mid = 0.55, 0.22
-        elif sun_el < 8:    # golden hour / sunrise-sunset — warm gold
-            col_inner = (1.00, 0.82, 0.45)
-            col_mid   = (1.00, 0.65, 0.20)
-            a_inner, a_mid = 0.42, 0.16
-        else:               # daytime — bright white-blue
-            col_inner = (1.00, 1.00, 1.00)
-            col_mid   = (0.88, 0.92, 1.00)
-            a_inner, a_mid = 0.28, 0.08
-
-        grd = cairo.RadialGradient(bx, by, 0, bx, by, radius)
-        grd.add_color_stop_rgba(0.00, col_inner[0], col_inner[1], col_inner[2], a_inner)
-        grd.add_color_stop_rgba(0.35, col_mid[0],   col_mid[1],   col_mid[2],   a_mid)
-        grd.add_color_stop_rgba(0.75, col_mid[0],   col_mid[1],   col_mid[2],   a_mid * 0.3)
-        grd.add_color_stop_rgba(1.00, 0, 0, 0, 0)
-        cr.rectangle(0, 0, W, H)
-        cr.set_source(grd)
-        cr.fill()
+        self._body_glow.paint(cr, W, H, pos, sun_el)
 
     # ── Planets ──────────────────────────────────────────────────────────────
 

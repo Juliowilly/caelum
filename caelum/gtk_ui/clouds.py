@@ -47,6 +47,73 @@ def _visible(pool, drift, W, margin):
         if -margin < x < W + margin:
             yield x, random.Random(seed)
 
+def _wrapped(pool, W, margin):
+    """Yield (strip x, rng) for every pool cloud along the whole strip (STRIP·W wide, unscrolled),
+    plus a copy across the strip's ends for clouds within margin of them, so it wraps seamlessly."""
+    for u, seed in pool:
+        x = u * STRIP * W
+        for x in (x - STRIP * W, x, x + STRIP * W):
+            if -margin < x < STRIP * W + margin:
+                yield x, random.Random(seed)
+
+
+# ─── Cloud strips ────────────────────────────────────────────────────────────
+# Cirrus and altocumulus are fixed pools spread along the wrap-around strip; the wind only
+# scrolls it. They were drawn again each time the cloud layer was redrawn (every second while the
+# drift moves): ~1.5 + 2.5 ms at 1920×1080 on a quiet 2016 laptop CPU, several times more under
+# load. The whole strip is now drawn once into an image (~2.5 + 4.5 MB) and pasted at the drift:
+# the layer's drift is snapped to its pixels, so the paste is pixel for pixel.
+
+class CloudStrip:
+    """One layer's strip rendered once and pasted at its drift. Redrawn when its key (cover,
+    colour) or the screen changes. Two screen sizes are kept, like MilkyWayLayer."""
+
+    def __init__(self):
+        self._sizes = {}   # (W, H, device px per unit) → (key, surface, y0)
+        self.renders = 0
+
+    def __len__(self):
+        return len(self._sizes)
+
+    def paint(self, cr, W, H, key, drift, draw, alpha=1.0):
+        """draw(ctx) draws the strip's clouds at their strip positions (see _wrapped)."""
+        res = math.hypot(*cr.user_to_device_distance(1.0, 0.0))
+        size = (W, H, round(res, 3))
+        cached = self._sizes.get(size)
+        if cached is None or cached[0] != key:
+            # Recorded first, so the image holds only the rows with ink (cirrus: the top third)
+            rec = cairo.RecordingSurface(cairo.Content.COLOR_ALPHA,
+                                         cairo.Rectangle(0, 0, STRIP * W, H))
+            draw(cairo.Context(rec))
+            _, iy, _, ih = rec.ink_extents()
+            y0 = math.floor(max(0.0, iy) * res) / res                 # on the pixel grid
+            y1 = min(H, iy + ih)
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, round(STRIP * W * res)),
+                                      max(1, math.ceil((y1 - y0) * res)))
+            ctx = cairo.Context(surf)
+            ctx.scale(res, res)
+            ctx.translate(0, -y0)
+            ctx.set_source_surface(rec, 0, 0)
+            ctx.paint()
+            if size not in self._sizes and len(self._sizes) >= 2:
+                self._sizes.pop(next(iter(self._sizes)))
+            self._sizes[size] = cached = (key, surf, y0)
+            self.renders += 1
+        _, surf, y0 = cached
+        # Scrolled left by the drift, in whole pixels; two pastes cover the wrap
+        shift = round((drift % STRIP) * W * res)
+        cr.save()
+        cr.translate(0, y0)
+        cr.scale(1 / res, 1 / res)
+        for x in (-shift, surf.get_width() - shift):
+            if x < W * res and x + surf.get_width() > 0:
+                cr.set_source_surface(surf, x, 0)
+                if alpha < 1.0:
+                    cr.paint_with_alpha(alpha)
+                else:
+                    cr.paint()
+        cr.restore()
+
 # ─── Milky Way ───────────────────────────────────────────────────────────────
 # 180 large soft puffs along a fixed band: by far the most expensive part of a night frame
 # (~290 ms at 1920×1080 on a 2016 laptop CPU). The band never moves and only its strength
@@ -188,6 +255,74 @@ class TwilightGlowLayer:
         cr.restore()
 
 
+# ─── Sun/moon glow on the clouds ─────────────────────────────────────────────
+# A radial gradient 0.84 screen widths across over the cloud layer: ~12 ms each time the layer
+# was redrawn (every second, 1920×1080 at half resolution), the largest part of that redraw. It
+# only depends on which light it is (moon, golden hour, day) and the screen size, so it is drawn
+# once (~2.6 MB) and moved with the body.
+
+def body_glow(sun_el):
+    """Colour stops (offset, r, g, b, a) of the glow the sun or moon casts on nearby clouds."""
+    if sun_el < -0.83:  # moon is the source — natural silver
+        inner, mid, a_inner, a_mid = (0.92, 0.90, 0.82), (0.76, 0.74, 0.66), 0.55, 0.22
+    elif sun_el < 8:    # golden hour / sunrise-sunset — warm gold
+        inner, mid, a_inner, a_mid = (1.00, 0.82, 0.45), (1.00, 0.65, 0.20), 0.42, 0.16
+    else:               # daytime — bright white-blue
+        inner, mid, a_inner, a_mid = (1.00, 1.00, 1.00), (0.88, 0.92, 1.00), 0.28, 0.08
+    return ((0.00, *inner, a_inner), (0.35, *mid, a_mid), (0.75, *mid, a_mid * 0.3),
+            (1.00, 0, 0, 0, 0))
+
+def draw_body_glow(cr, W, H, pos, sun_el):
+    """The glow around pos, straight onto cr (the glow spreads wide: 0.42 W)."""
+    bx, by = pos
+    grd = cairo.RadialGradient(bx, by, 0, bx, by, W * 0.42)
+    for stop in body_glow(sun_el):
+        grd.add_color_stop_rgba(*stop)
+    cr.rectangle(0, 0, W, H)
+    cr.set_source(grd)
+    cr.fill()
+
+
+class BodyGlow:
+    """
+    The glow drawn once into an image centred on a pixel and pasted at the body's nearest pixel
+    (the gradient is so smooth that this half-pixel moves it by < 1/255). Redrawn when the light
+    or the size changes; two sizes kept, like MilkyWayLayer.
+    """
+
+    def __init__(self):
+        self._sizes = {}   # (W, device px per unit) → (stops, surface, centre)
+        self.renders = 0
+
+    def paint(self, cr, W, H, pos, sun_el):
+        res = math.hypot(*cr.user_to_device_distance(1.0, 0.0))
+        size, stops = (W, round(res, 3)), body_glow(sun_el)
+        cached = self._sizes.get(size)
+        if cached is None or cached[0] != stops:
+            c = math.ceil(W * 0.42 * res) + 1                       # centre, in device pixels
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 2 * c, 2 * c)
+            grd = cairo.RadialGradient(c, c, 0, c, c, W * 0.42 * res)
+            for stop in stops:
+                grd.add_color_stop_rgba(*stop)
+            ctx = cairo.Context(surf)
+            ctx.set_source(grd)
+            ctx.paint()
+            if size not in self._sizes and len(self._sizes) >= 2:
+                self._sizes.pop(next(iter(self._sizes)))
+            self._sizes[size] = cached = (stops, surf, c)
+            self.renders += 1
+        _, surf, c = cached
+        dx, dy = cr.user_to_device(*pos)
+        cr.save()
+        cr.rectangle(0, 0, W, H)
+        cr.clip()
+        cr.translate(*cr.device_to_user(round(dx) - c, round(dy) - c))
+        cr.scale(1 / res, 1 / res)
+        cr.set_source_surface(surf, 0, 0)
+        cr.paint()
+        cr.restore()
+
+
 # ─── Cloud rendering ─────────────────────────────────────────────────────────
 
 def _soft_puff(cr, cx, cy, rx, ry, r, g, b, alpha, edge=None):
@@ -315,45 +450,69 @@ def draw_deck(cr, W, H, deck, top_col, dark_col, drift=0.0):
         cr.paint()
     cr.restore()
 
-def draw_cirrus(cr, W, H, coverage, col, drift=0.0):
-    """High-altitude ice clouds: thin wispy streaks with fade envelope and parallel fibers."""
-    if coverage < 5:
+def _strip_key(coverage, *cols):
+    """A strip is redrawn when the cover changes, or a colour by 1/255."""
+    return (coverage,) + tuple(round(c * 255) for col in cols for c in col)
+
+def draw_cirrus(cr, W, H, coverage, col, drift=0.0, strip=None, alpha=1.0):
+    """
+    High-altitude ice clouds: thin wispy streaks with fade envelope and parallel fibers.
+    strip: a CloudStrip to paste them from instead of drawing them; alpha: overall opacity.
+    """
+    if coverage < 5 or alpha < 0.02:
         return
-    r, g, b = col
     n      = int((coverage / 100.0 * 10 + 1) * STRIP)
     a_base = 0.08 + 0.13 * (coverage / 100.0)
+    pool   = _pool('high', n)
 
-    for cx, rng in _visible(_pool('high', n), drift, W, 0.2 * W):
-        cy     = rng.uniform(0.02, 0.26) * H
-        length = rng.uniform(0.08, 0.30) * W
-        thick  = rng.uniform(0.005, 0.013) * H
-        tilt   = rng.uniform(-0.22, 0.22)
-        n_seg  = rng.randint(7, 13)
-        curve  = rng.uniform(-0.08, 0.08) * length  # gentle hook curvature
+    def clouds(ctx, placed):
+        for cx, rng in placed:
+            _cirrus_cloud(ctx, W, H, cx, rng, col, a_base)
 
-        # Main streak — alpha envelope bright at centre, fading at both ends
-        for j in range(n_seg):
-            t   = j / max(1, n_seg - 1)
-            env = 1.0 - (abs(t - 0.5) * 2) ** 1.6
-            sx  = cx + (t - 0.5) * length * math.cos(tilt)
-            sy  = (cy + (t - 0.5) * length * math.sin(tilt)
-                   + rng.uniform(-thick, thick)
-                   + curve * (t - 0.5) ** 2)   # slight curve toward one end
-            sw  = length / n_seg * 1.9 * rng.uniform(0.6, 1.4)
-            sh  = thick * rng.uniform(0.6, 1.8)
-            _soft_puff(cr, sx, sy, sw, sh, r, g, b, a_base * rng.uniform(0.5, 1.0) * env)
+    if strip is not None:
+        strip.paint(cr, W, H, _strip_key(coverage, col), drift,
+                    lambda ctx: clouds(ctx, _wrapped(pool, W, 0.2 * W)), alpha)
+        return
+    if alpha < 1.0:
+        cr.push_group()
+    clouds(cr, _visible(pool, drift, W, 0.2 * W))
+    if alpha < 1.0:
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(alpha)
 
-        # Parallel fiber ghost (mare's tails character)
-        if rng.random() < 0.65:
-            off = rng.uniform(0.6, 1.8) * thick * 2
-            for j in range(n_seg // 2):
-                t   = j / max(1, n_seg // 2 - 1)
-                env = 1.0 - (abs(t - 0.5) * 2) ** 1.4
-                sx  = cx + (t - 0.5) * length * 0.68 * math.cos(tilt)
-                sy  = cy + off + (t - 0.5) * length * 0.68 * math.sin(tilt)
-                _soft_puff(cr, sx, sy,
-                           length / n_seg * 1.2, thick * 0.65,
-                           r, g, b, a_base * 0.38 * env)
+def _cirrus_cloud(cr, W, H, cx, rng, col, a_base):
+    r, g, b = col
+    """One cirrus streak centred at x = cx (its shape comes from rng)."""
+    cy     = rng.uniform(0.02, 0.26) * H
+    length = rng.uniform(0.08, 0.30) * W
+    thick  = rng.uniform(0.005, 0.013) * H
+    tilt   = rng.uniform(-0.22, 0.22)
+    n_seg  = rng.randint(7, 13)
+    curve  = rng.uniform(-0.08, 0.08) * length  # gentle hook curvature
+
+    # Main streak — alpha envelope bright at centre, fading at both ends
+    for j in range(n_seg):
+        t   = j / max(1, n_seg - 1)
+        env = 1.0 - (abs(t - 0.5) * 2) ** 1.6
+        sx  = cx + (t - 0.5) * length * math.cos(tilt)
+        sy  = (cy + (t - 0.5) * length * math.sin(tilt)
+               + rng.uniform(-thick, thick)
+               + curve * (t - 0.5) ** 2)   # slight curve toward one end
+        sw  = length / n_seg * 1.9 * rng.uniform(0.6, 1.4)
+        sh  = thick * rng.uniform(0.6, 1.8)
+        _soft_puff(cr, sx, sy, sw, sh, r, g, b, a_base * rng.uniform(0.5, 1.0) * env)
+
+    # Parallel fiber ghost (mare's tails character)
+    if rng.random() < 0.65:
+        off = rng.uniform(0.6, 1.8) * thick * 2
+        for j in range(n_seg // 2):
+            t   = j / max(1, n_seg // 2 - 1)
+            env = 1.0 - (abs(t - 0.5) * 2) ** 1.4
+            sx  = cx + (t - 0.5) * length * 0.68 * math.cos(tilt)
+            sy  = cy + off + (t - 0.5) * length * 0.68 * math.sin(tilt)
+            _soft_puff(cr, sx, sy,
+                       length / n_seg * 1.2, thick * 0.65,
+                       r, g, b, a_base * 0.38 * env)
 
 def _altocumulus_clump(cr, cx, cy, cw, ch, a, col, shade, rng):
     r, g, b = col
@@ -369,24 +528,36 @@ def _altocumulus_clump(cr, cx, cy, cw, ch, a, col, shade, rng):
         _soft_puff(cr, cx + ox, cy + oy + ph * 0.30, pw * 0.85, ph * 0.20,
                    rs, gs, bs, a * 0.30)
 
-def draw_altocumulus(cr, W, H, coverage, col, drift=0.0, body=None):
+def draw_altocumulus(cr, W, H, coverage, col, drift=0.0, body=None, strip=None, alpha=1.0):
     """
     Mid-level clouds: compact rounded puffs with lit top and shadowed underside.
     body=(x, y, r): the sun/moon, which the drifting band of patches passes over.
+    strip: a CloudStrip to paste the pool from (the band is still drawn); alpha: overall opacity.
     """
-    if coverage < 5:
+    if coverage < 5 or alpha < 0.02:
         return
     r, g, b = col
     shade  = (r * 0.68, g * 0.70, b * 0.72)   # shadow underside colour
     n      = int((coverage / 100.0 * 24 + 3) * STRIP)
     a_base = 0.70 + 0.28 * (coverage / 100.0)
+    pool   = _pool('mid', n)
 
-    for cx, rng in _visible(_pool('mid', n), drift, W, 0.08 * W):
-        cy = rng.uniform(0.08, 0.58) * H
-        cw = rng.uniform(0.022, 0.062) * W
-        ch = rng.uniform(0.012, 0.030) * H
-        _altocumulus_clump(cr, cx, cy, cw, ch, a_base * rng.uniform(0.65, 1.00),
-                           col, shade, rng)
+    def clouds(ctx, placed):
+        for cx, rng in placed:
+            cy = rng.uniform(0.08, 0.58) * H
+            cw = rng.uniform(0.022, 0.062) * W
+            ch = rng.uniform(0.012, 0.030) * H
+            _altocumulus_clump(ctx, cx, cy, cw, ch, a_base * rng.uniform(0.65, 1.00),
+                               col, shade, rng)
+
+    # The pool and the band are faded together, as one group (they overlap)
+    if alpha < 1.0:
+        cr.push_group()
+    if strip is not None:
+        strip.paint(cr, W, H, _strip_key(coverage, col), drift,
+                    lambda ctx: clouds(ctx, _wrapped(pool, W, 0.08 * W)))
+    else:
+        clouds(cr, _visible(pool, drift, W, 0.08 * W))
 
     if body:
         # A patch of clumps per slot, centred on the body's height
@@ -397,6 +568,9 @@ def draw_altocumulus(cr, W, H, coverage, col, drift=0.0, body=None):
                                    body[1] + rng.uniform(-0.015, 0.015) * H,
                                    rng.uniform(0.030, 0.050) * W, rng.uniform(0.016, 0.028) * H,
                                    a_base * fade * rng.uniform(0.85, 1.00), col, shade, rng)
+    if alpha < 1.0:
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(alpha)
 
 def _cumulus_cloud(cr, W, H, cx, base_y, cw, ch, a_base, top_col, dark_col, rng, anvil=False,
                    side=1.0):
